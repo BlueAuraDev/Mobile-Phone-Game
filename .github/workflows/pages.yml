@@ -16,12 +16,17 @@ permissions:
   pages: write
   id-token: write
 
+# Queue rather than cancel: main and the default branch are pushed together,
+# and cancelling the default-branch run left the site stale.
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
+    # The github-pages environment only lets the repository's default branch
+    # deploy, so skip pushes to any other listed branch instead of failing.
+    if: github.event_name == 'workflow_dispatch' || github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     environment:
       name: github-pages
