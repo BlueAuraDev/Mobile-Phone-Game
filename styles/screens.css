@@ -1,0 +1,704 @@
+/*
+ * Bloom Run — overlay screens (src/ui/screens.js).
+ *
+ * #screens is a full-screen root. Each screen is a `.screen` panel; cards
+ * (recap, boardWon, draft...) sit centred, full pages (home, settings,
+ * charm book) fill the viewport and scroll internally. Primary actions
+ * always live in `.actions` at the bottom, inside the thumb zone.
+ * Every button is at least 44 px tall.
+ */
+
+#screens {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: none;
+}
+
+#screens.open {
+  display: block;
+}
+
+.screen:focus {
+  outline: none;
+}
+
+.screen {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+  padding: calc(var(--safe-top) + 16px) var(--gutter) calc(var(--safe-bottom) + 16px);
+  max-width: 480px;
+  margin: 0 auto;
+  overflow: hidden;
+  animation: screen-in var(--t-ui) var(--ease-out);
+}
+
+/* Translucent scrim variant for mid-run cards */
+.screen.card-screen {
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  justify-content: center;
+}
+
+@keyframes screen-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.screen-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 8px;
+}
+
+/* ---------- Typography ---------- */
+.screen h1 {
+  font-size: 2rem;
+  line-height: 1.1;
+  margin: 8px 0 4px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.screen h2 {
+  font-size: 1.35rem;
+  margin: 0 0 6px;
+  font-weight: 700;
+}
+
+.screen h3 {
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+  margin: 20px 0 8px;
+  font-weight: 600;
+}
+
+.screen p {
+  margin: 0 0 10px;
+  color: var(--text-dim);
+}
+
+.screen .lead {
+  color: var(--text);
+}
+
+.screen .muted {
+  color: var(--text-dim);
+  font-size: 0.9rem;
+}
+
+/* Top row with a back button and title */
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.topbar h1 {
+  font-size: 1.4rem;
+  margin: 0;
+  flex: 1;
+}
+
+/* ---------- Cards ---------- */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 20px 18px;
+  margin: 0 auto;
+  width: 100%;
+  max-width: 400px;
+}
+
+.card.centered {
+  text-align: center;
+}
+
+.card.pop {
+  animation: card-pop 240ms var(--ease-out);
+}
+
+@keyframes card-pop {
+  from { opacity: 0; transform: scale(0.94); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+/* Row of stats: label above value */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+  gap: 10px;
+  margin: 14px 0 6px;
+}
+
+.stat {
+  background: var(--surface-2);
+  border-radius: 10px;
+  padding: 10px 8px;
+  text-align: center;
+}
+
+.stat .label {
+  display: block;
+  font-size: 0.72rem;
+  line-height: 1.2;
+  min-height: 2.4em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-dim);
+  margin-bottom: 2px;
+}
+
+.stat .value {
+  display: block;
+  font-size: 1.15rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat .value.accent {
+  color: var(--accent-text, var(--accent));
+}
+
+.big-number {
+  font-size: 2.6rem;
+  font-weight: 800;
+  color: var(--accent-text, var(--accent));
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  margin: 8px 0;
+}
+
+/* Inline list of charm glyphs (recap, run end) */
+.recap-line .dot {
+  color: var(--text-dim);
+}
+
+.glyph-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+  margin: 10px 0;
+}
+
+.glyph-chip {
+  min-width: 36px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 1rem;
+}
+
+.glyph-chip .name {
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+
+/* ---------- Buttons ---------- */
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  flex-shrink: 0;
+}
+
+.actions.row {
+  flex-direction: row;
+}
+
+.actions.row > .btn {
+  flex: 1;
+}
+
+.btn {
+  min-height: 52px;
+  padding: 12px 18px;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 1.05rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  transition: transform 80ms, background-color var(--t-ui);
+}
+
+.btn:active {
+  transform: scale(0.98);
+}
+
+.btn.primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.btn.quiet {
+  background: transparent;
+  color: var(--text-dim);
+  min-height: 46px;
+}
+
+.btn.danger {
+  background: transparent;
+  color: var(--danger-text, var(--kind-0));
+  border: 1px solid var(--line);
+}
+
+.btn .sub {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 500;
+  opacity: 0.75;
+  margin-top: 2px;
+}
+
+.btn.stacked {
+  flex-direction: column;
+  gap: 0;
+  min-height: 64px;
+  align-items: flex-start;
+  text-align: left;
+}
+
+.btn.stacked .main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn.icon-left {
+  justify-content: flex-start;
+}
+
+.back-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  display: grid;
+  place-items: center;
+  font-size: 1.2rem;
+  flex: 0 0 44px;
+}
+
+/* ---------- Home ---------- */
+.home-hero {
+  padding: 24px 0 12px;
+  text-align: center;
+}
+
+.home-hero .flowers {
+  font-size: 1.6rem;
+  letter-spacing: 0.3em;
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.home-hero .flowers span {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 22%;
+  color: var(--glyph);
+  font-size: 1.1rem;
+  box-shadow: inset 0 -3px 0 rgba(0,0,0,0.18);
+}
+
+.home-hero .seeds {
+  margin-top: 6px;
+  color: var(--text-dim);
+}
+
+.home-hero .seeds strong {
+  color: var(--accent-text, var(--accent));
+}
+
+.menu {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+/* ---------- Draft / Replace ---------- */
+.charm-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.charm-card {
+  display: grid;
+  grid-template-columns: 52px 1fr auto;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  padding: 14px;
+  min-height: 72px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  transition: transform 80ms, border-color var(--t-ui), background-color var(--t-ui);
+}
+
+.charm-card.no-meta {
+  grid-template-columns: 52px 1fr;
+}
+
+.charm-card:active {
+  transform: scale(0.985);
+}
+
+.charm-card.selected {
+  border-color: var(--accent);
+}
+
+.charm-card.incoming {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+
+/* Locked: grey the glyph and border, never the text (the unlock threshold is
+   the one thing a locked card has to say, so it stays at full contrast). */
+.charm-card.locked {
+  border-style: dashed;
+}
+
+.charm-card.locked .charm-glyph {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+
+.charm-card.held {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+
+.charm-card.held .charm-meta {
+  color: var(--accent-text, var(--accent));
+}
+
+.charm-card .charm-glyph {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  display: grid;
+  place-items: center;
+  font-size: 1.6rem;
+}
+
+.charm-card .charm-text {
+  display: block;
+  min-width: 0;
+}
+
+.charm-card .charm-name {
+  font-weight: 700;
+  font-size: 1.05rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.charm-card .charm-blurb {
+  color: var(--text-dim);
+  font-size: 0.9rem;
+  margin-top: 2px;
+}
+
+.charm-card .charm-meta {
+  font-size: 0.75rem;
+  color: var(--text-dim);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.rarity {
+  font-size: 0.7rem;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-dim);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.rarity.uncommon { color: var(--uncommon-text, var(--kind-1)); }
+.rarity.rare     { color: var(--accent-text, var(--accent)); }
+
+/* ---------- Settings ---------- */
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  margin-bottom: 8px;
+  width: 100%;
+  text-align: left;
+}
+
+.setting-row .setting-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.setting-row .setting-label {
+  display: block;
+  font-weight: 600;
+}
+
+.setting-row .setting-hint {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+
+/* Toggle switch (purely visual, state via aria-checked) */
+.switch {
+  width: 52px;
+  height: 32px;
+  flex: 0 0 52px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  position: relative;
+  transition: background-color var(--t-ui);
+  border: 1px solid var(--line);
+}
+
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  transition: transform var(--t-ui) var(--ease-out), background-color var(--t-ui);
+}
+
+.setting-row[aria-checked="true"] .switch {
+  background: var(--accent);
+  border-color: transparent;
+}
+
+.setting-row[aria-checked="true"] .switch::after {
+  transform: translateX(20px);
+  background: var(--accent-ink);
+}
+
+/* Palette picker */
+.palette-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.palette-option {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+  min-height: 84px;
+  padding: 12px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 2px solid var(--line);
+  text-align: left;
+}
+
+.palette-option.selected {
+  border-color: var(--accent);
+}
+
+.palette-option .swatches {
+  display: flex;
+  gap: 4px;
+}
+
+.palette-option .swatches span {
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  display: block;
+}
+
+.palette-option .palette-name {
+  font-weight: 600;
+}
+
+.palette-option .palette-lock {
+  font-size: 0.75rem;
+  color: var(--text-dim);
+}
+
+/* Locked palettes: grey swatches and a dashed border; the text stays readable. */
+.palette-option.locked {
+  border-style: dashed;
+}
+
+.palette-option.locked .palette-name {
+  color: var(--text-dim);
+}
+
+.palette-option.locked .swatches span {
+  background: var(--locked) !important;
+}
+
+/* ---------- Charm book ---------- */
+.charm-book-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.charm-book-list .charm-card {
+  min-height: 64px;
+  padding: 10px 12px;
+}
+
+.charm-book-list .charm-card .charm-glyph {
+  width: 44px;
+  height: 44px;
+  font-size: 1.3rem;
+}
+
+.rules {
+  margin: 0;
+  padding-left: 1.2em;
+  color: var(--text);
+}
+
+.rules li {
+  margin-bottom: 8px;
+}
+
+.flower-key {
+  display: grid;
+  /* Falls to two columns on narrow screens / large text instead of clipping. */
+  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.flower-key .key-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.flower-key .key-swatch {
+  width: 32px;
+  height: 32px;
+  border-radius: 22%;
+  display: grid;
+  place-items: center;
+  color: var(--glyph);
+  box-shadow: inset 0 -3px 0 rgba(0,0,0,0.18);
+  flex: 0 0 32px;
+}
+
+/* ---------- Run end: unlock announcements ---------- */
+.unlock-banner {
+  margin: 12px auto 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  width: 100%;
+  animation: card-pop 240ms var(--ease-out);
+}
+
+.unlock-banner .glyph {
+  font-size: 1.6rem;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.unlock-banner .text {
+  flex: 1;
+}
+
+.unlock-banner .text .label {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.unlock-banner .text .name {
+  display: block;
+  font-weight: 700;
+}
+
+.unlock-banner .count {
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+
+/* Confirm dialog (Reset everything). Bottom padding includes the home-indicator inset. */
+.confirm {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  padding: var(--gutter) var(--gutter) calc(var(--gutter) + var(--safe-bottom));
+  background: rgba(0, 0, 0, 0.45);
+  z-index: 2;
+}
+
+.confirm .card {
+  max-width: 480px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screen,
+  .card.pop,
+  .unlock-banner {
+    animation: none;
+  }
+}

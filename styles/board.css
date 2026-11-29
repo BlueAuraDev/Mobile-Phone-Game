@@ -1,0 +1,176 @@
+/*
+ * Bloom Run — board & tiles.
+ *
+ * The grid is a CSS grid of 42 <button class="tile kind-N"> elements sized
+ * by --tile (computed in base.css). Animations are plain CSS transitions /
+ * keyframes toggled by classes from src/ui/board.js:
+ *
+ *   .clearing   scale + fade out            (--t-clear, 180 ms)
+ *   .falling    translateY → 0              (--t-fall, 220 ms) — board.js sets
+ *               an inline `--from-dy` offset, then removes it next frame
+ *   .shake      2 px horizontal wiggle      (--t-shake, 150 ms)
+ *   .pulse      slow breathing glow         (onboarding / hint)
+ *   .hint       soft ring                   (Lantern)
+ *
+ * Glyphs per kind (unique shapes so colour is never the only cue):
+ *   0 ● Poppy   1 ▲ Bluebell   2 ■ Buttercup   3 ◆ Lavender   4 ✚ Clover
+ *   5 ✦ Wild
+ */
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(6, var(--tile));
+  grid-auto-rows: var(--tile);
+  gap: var(--gap);
+  width: max-content;
+  margin: 0 auto;
+  /* Clip tiles that are falling in from above the first row. */
+  overflow: hidden;
+  padding: var(--grid-pad, 2px); /* room for focus rings / hint glow */
+  border-radius: calc(var(--radius) + 2px);
+  touch-action: manipulation;
+}
+
+.tile {
+  position: relative;
+  width: var(--tile);
+  height: var(--tile);
+  border-radius: 22%;
+  display: grid;
+  place-items: center;
+  color: var(--glyph);
+  background: var(--surface-2);
+  box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.18);
+  transform: translateY(0) scale(1);
+  opacity: 1;
+  will-change: transform, opacity;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tile .glyph {
+  font-size: calc(var(--tile) * 0.42);
+  line-height: 1;
+  pointer-events: none;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.18);
+  transform: translateY(-1px);
+}
+
+/* Kind colours */
+.tile.kind-0 { background-color: var(--kind-0); }
+.tile.kind-1 { background-color: var(--kind-1); }
+.tile.kind-2 { background-color: var(--kind-2); }
+.tile.kind-3 { background-color: var(--kind-3); }
+.tile.kind-4 { background-color: var(--kind-4); }
+.tile.kind-5 {
+  background-color: var(--kind-5-solid);
+  background-image: var(--kind-5);
+}
+.tile.kind-5 .glyph {
+  color: rgba(60, 30, 90, 0.7);
+}
+
+/* Empty cells (kind -1): invisible but keep layout */
+.tile.kind-empty {
+  background: transparent;
+  box-shadow: none;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ---------- Press feedback ---------- */
+.tile:active:not(.clearing) {
+  transform: scale(0.94);
+  transition: transform 60ms;
+}
+
+/* ---------- Clear: scale + fade (180 ms) ---------- */
+.tile.clearing {
+  transform: scale(0.2);
+  opacity: 0;
+  transition:
+    transform var(--t-clear) var(--ease-out),
+    opacity var(--t-clear) linear;
+  pointer-events: none;
+}
+
+/* ---------- Fall: translateY from --from-dy to 0 (220 ms) ---------- */
+.tile.falling-prep {
+  /* set synchronously by board.js, no transition: tile sits at its origin */
+  transform: translateY(var(--from-dy, 0px));
+  transition: none;
+}
+
+.tile.falling {
+  transform: translateY(0);
+  transition: transform var(--t-fall) var(--ease-fall);
+}
+
+/* ---------- Invalid tap: 2 px shake (150 ms) ---------- */
+@keyframes tile-shake {
+  0%, 100% { transform: translateX(0); }
+  20%      { transform: translateX(-2px); }
+  40%      { transform: translateX(2px); }
+  60%      { transform: translateX(-2px); }
+  80%      { transform: translateX(2px); }
+}
+
+.tile.shake {
+  animation: tile-shake var(--t-shake) linear;
+}
+
+/* ---------- Pulse: onboarding / hint breathing ---------- */
+/* The glow lives on the button, the breathing scale on the glyph, so the
+   button's bounding box never moves (keeps hit-testing and automation stable). */
+@keyframes tile-pulse {
+  0%, 100% { box-shadow: inset 0 -3px 0 rgba(0,0,0,0.18), 0 0 0 0 rgba(255,255,255,0.0); }
+  50%      { box-shadow: inset 0 -3px 0 rgba(0,0,0,0.18), 0 0 0 5px rgba(255,255,255,0.4); }
+}
+@keyframes glyph-pulse {
+  0%, 100% { transform: translateY(-1px) scale(1); }
+  50%      { transform: translateY(-1px) scale(1.18); }
+}
+
+.tile.pulse {
+  animation: tile-pulse 1.1s ease-in-out infinite;
+  z-index: 1;
+}
+.tile.pulse .glyph {
+  animation: glyph-pulse 1.1s ease-in-out infinite;
+}
+
+/* ---------- Hint ring (Lantern charm) ---------- */
+.tile.hint::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  border: 2px solid var(--accent);
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+/* ---------- Reduce effects ---------- */
+/* Shake and pulse motion are suppressed; colour change + score pop remain. */
+.grid.reduce-effects .tile.shake,
+.grid.reduce-effects .tile.pulse,
+.grid.reduce-effects .tile.pulse .glyph {
+  animation: none;
+}
+.grid.reduce-effects .tile.pulse::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  border: 2px solid var(--text);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tile.pulse,
+  .tile.pulse .glyph {
+    animation-duration: 2.4s;
+  }
+  .tile.shake {
+    animation: none;
+  }
+}

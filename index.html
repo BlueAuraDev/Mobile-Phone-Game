@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en" data-palette="meadow">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e1116" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f4f1ea" media="(prefers-color-scheme: light)">
+  <meta name="description" content="Bloom Run — a pocket roguelite puzzle. Tap clusters of flowers, draft charms, stop whenever you like.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Bloom Run">
+  <title>Bloom Run</title>
+
+  <link rel="manifest" href="public/manifest.webmanifest">
+  <link rel="icon" href="public/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="public/icons/icon-192.png">
+
+  <link rel="stylesheet" href="styles/palettes.css">
+  <link rel="stylesheet" href="styles/base.css">
+  <link rel="stylesheet" href="styles/board.css">
+  <link rel="stylesheet" href="styles/screens.css">
+</head>
+<body>
+  <!--
+    App shell. src/main.js (the controller) fills the HUD, mounts the board
+    into #board, overlay screens into #screens and particles into #fx.
+    Element ids used by src/ui/board.js → mountHud(): #status, #board-label,
+    #moves-label, #target-fill, #target-bar, #score-label, #charms, #toast.
+  -->
+  <div id="app">
+    <!-- Top status bar -->
+    <header id="status" aria-live="polite">
+      <div class="status-row">
+        <strong id="board-label">Board 1 of 8</strong>
+        <span id="moves-label" class="moves">10 moves</span>
+      </div>
+      <div class="target">
+        <div id="target-bar" class="target-bar" role="progressbar" aria-label="Progress to target"
+             aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="target-fill" class="target-fill"></div>
+        </div>
+        <span id="score-label" class="target-label" data-testid="score">0 / 300</span>
+      </div>
+    </header>
+
+    <!-- Board -->
+    <main id="board" aria-label="Flower board">
+      <div id="toast" role="status"></div>
+    </main>
+
+    <!-- Bottom bar: 5 charm slots + pause/menu in the thumb zone -->
+    <footer id="bottom">
+      <!-- Slots are buttons: a filled slot opens the Charm Book (rules on tap, never from memory). -->
+      <div id="charms" class="charm-slots" role="group" aria-label="Charms">
+        <button type="button" class="charm-slot" data-slot="0" aria-label="Empty charm slot" disabled></button>
+        <button type="button" class="charm-slot" data-slot="1" aria-label="Empty charm slot" disabled></button>
+        <button type="button" class="charm-slot" data-slot="2" aria-label="Empty charm slot" disabled></button>
+        <button type="button" class="charm-slot" data-slot="3" aria-label="Empty charm slot" disabled></button>
+        <button type="button" class="charm-slot" data-slot="4" aria-label="Empty charm slot" disabled></button>
+      </div>
+      <button id="menu-btn" class="icon-btn" type="button" data-testid="btn-menu" aria-label="Pause and menu">
+        <span aria-hidden="true">&#8801;</span>
+      </button>
+    </footer>
+  </div>
+
+  <!-- Full-screen overlay root for screens (home, recap, draft, ...) -->
+  <div id="screens" aria-live="polite"></div>
+
+  <!-- Particles and score pops -->
+  <div id="fx" aria-hidden="true"></div>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

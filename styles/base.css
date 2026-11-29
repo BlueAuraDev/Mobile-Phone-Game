@@ -1,0 +1,343 @@
+/*
+ * Bloom Run — base styles: reset, typography, layout shell, HUD.
+ *
+ * Layout (portrait, one column):
+ *   #app
+ *     header#status   — board N of 8 · moves · score/target + progress bar
+ *     main#board      — the 6×7 tile grid (styles/board.css)
+ *     footer#bottom   — 5 charm slots + pause button, in the thumb zone
+ *   #screens          — full-screen overlay root (styles/screens.css)
+ *   #fx               — particles / score pops layer (pointer-events: none)
+ *
+ * Sizing: the tile size is a single custom property (--tile) computed from
+ * the viewport so the board always fits width AND height without scrolling.
+ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+:root {
+  /* Motion tokens — shortened under prefers-reduced-motion below. */
+  --t-clear: 180ms;
+  --t-fall: 220ms;
+  --t-shake: 150ms;
+  --t-ui: 160ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-fall: cubic-bezier(0.3, 0, 0.6, 1);
+
+  /* Geometry */
+  --gutter: 16px;
+  --gap: 6px;
+  --radius: 14px;
+  --hud-h: 84px;      /* top status bar */
+  --bottom-h: 92px;   /* bottom bar incl. thumb-zone padding */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  /* Tile size: fit 6 columns in the width, 7 rows in the leftover height. */
+  --board-w: calc(100vw - var(--gutter) * 2);
+  --board-h: calc(100dvh - var(--hud-h) - var(--bottom-h) - var(--safe-top) - var(--safe-bottom) - 24px);
+  --grid-pad: 2px; /* .grid padding, leaves room for focus rings / hint glow */
+  --tile: min(
+    calc((var(--board-w) - var(--grid-pad) * 2 - var(--gap) * 5) / 6),
+    calc((var(--board-h) - var(--grid-pad) * 2 - var(--gap) * 6) / 7),
+    72px
+  );
+
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  font-size: 16px;
+  line-height: 1.35;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* Large-text accessibility toggle: everything in rem scales ~1.2×. */
+html.large-text {
+  font-size: 19.2px;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  overflow: hidden; /* the game never scrolls the page; overlays scroll themselves */
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ---------- App shell ------------------------------------------------ */
+#app {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
+  max-width: 480px;
+  margin: 0 auto;
+}
+
+/* ---------- Top status bar ------------------------------------------- */
+#status {
+  min-height: var(--hud-h);
+  padding: 10px var(--gutter) 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  justify-content: center;
+}
+
+.status-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.95rem;
+  color: var(--text-dim);
+}
+
+.status-row strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.status-row .moves.low {
+  color: var(--accent-text, var(--accent));
+}
+
+.target {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.target-bar {
+  flex: 1;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+  position: relative;
+}
+
+.target-fill {
+  position: absolute;
+  inset: 0;
+  width: 0%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 260ms var(--ease-out), background-color 260ms;
+}
+
+.target-bar.won .target-fill {
+  width: 100% !important;
+  box-shadow: 0 0 12px var(--accent);
+}
+
+.target-label {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  min-width: 5.5ch;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.target-label .score-of-target .target-num {
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
+/* Small inline tag, e.g. "Gentle soil" */
+.tag {
+  display: inline-block;
+  font-size: 0.75rem;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-dim);
+}
+
+/* ---------- Board area ----------------------------------------------- */
+#board {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--gutter);
+  min-height: 0; /* lets the grid row shrink instead of overflowing */
+  position: relative;
+}
+
+/* Onboarding / hint one-liner floating just above the board */
+#toast {
+  position: absolute;
+  left: 50%;
+  /* The grid is vertically centred in #board; sit just above its top edge.
+     On short viewports the gap shrinks, so clamp the pill inside #board
+     (it may then overlap the top row of tiles, never the HUD above). */
+  --grid-h: calc(var(--tile) * 7 + var(--gap) * 6 + var(--grid-pad) * 2);
+  --toast-h: calc(0.9rem * 1.35 + 16px);
+  top: max(2px, calc(50% - var(--grid-h) / 2 - 10px - var(--toast-h)));
+  transform: translate(-50%, 0);
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.9rem;
+  white-space: nowrap;
+  max-width: calc(100% - var(--gutter) * 2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-ui);
+  z-index: 2;
+}
+
+#toast.show {
+  opacity: 1;
+}
+
+/* ---------- Bottom bar (thumb zone) ---------------------------------- */
+#bottom {
+  min-height: var(--bottom-h);
+  padding: 10px var(--gutter) 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.charm-slots {
+  display: flex;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.charm-slot {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px dashed var(--line);
+  display: grid;
+  place-items: center;
+  font-size: 1.3rem;
+  color: var(--text-dim);
+  transition: transform var(--t-ui) var(--ease-out), background-color var(--t-ui);
+}
+
+.charm-slot:disabled {
+  cursor: default;
+}
+
+.charm-slot.filled {
+  border-style: solid;
+  border-color: transparent;
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.charm-slot.filled:active {
+  transform: scale(0.94);
+}
+
+.charm-slot.just-added {
+  transform: scale(1.15);
+}
+
+.icon-btn {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  color: var(--text);
+  display: grid;
+  place-items: center;
+  font-size: 1.1rem;
+  font-weight: 600;
+  transition: transform 80ms;
+}
+
+.icon-btn:active {
+  transform: scale(0.94);
+}
+
+/* ---------- FX layer -------------------------------------------------- */
+#fx {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 50;
+}
+
+/* ---------- Motion preferences --------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --t-clear: 70ms;
+    --t-fall: 90ms;
+    --t-shake: 0ms;
+    --t-ui: 60ms;
+  }
+}
+
+/* Landscape phones: we are portrait-only, keep things sane rather than tiny */
+@media (orientation: landscape) and (max-height: 500px) {
+  :root {
+    --hud-h: 64px;
+    --bottom-h: 64px;
+  }
+}
+
+/* ---------- Zen Garden: no target, no charms ------------------------- */
+#app.mode-zen .target-bar,
+#app.mode-zen .charm-slots {
+  visibility: hidden;
+}
+
+/* While a full (non-card) screen is open, hide the shell entirely so the
+   HUD never bleeds through during the screen's entry animation. */
+body:has(#screens.open .screen:not(.card-screen)) #app {
+  visibility: hidden;
+}

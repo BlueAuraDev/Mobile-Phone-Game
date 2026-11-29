@@ -1,0 +1,176 @@
+/*
+ * Bloom Run — colour palettes.
+ *
+ * Each palette is a set of CSS custom properties switched by
+ * `html[data-palette="..."]`. The five flower kinds (0–4) must stay
+ * distinguishable under the common colour-vision deficiencies
+ * (deuteranopia / protanopia / tritanopia), so every palette keeps:
+ *   - a strong lightness ramp across the five kinds, and
+ *   - hue pairs that do not collapse under red-green confusion
+ *     (the "red" is a warm coral, the "green" is a cool mint, the
+ *     yellow is much lighter than either).
+ * Every kind additionally carries its own glyph (● ▲ ■ ◆ ✚, wild ✦),
+ * drawn in board.css, so colour is never the only channel.
+ *
+ * Variables
+ *   --kind-0 … --kind-4   flower fills (Poppy, Bluebell, Buttercup, Lavender, Clover)
+ *   --kind-5              Wild (iridescent gradient) + --kind-5-solid fallback
+ *   --bg                  page background
+ *   --surface             cards, bars, bottom bar
+ *   --surface-2           raised surfaces (tiles' well, buttons)
+ *   --text / --text-dim   body / secondary text
+ *   --line                hairline borders
+ *   --accent              the ONE accent: target bar, primary button
+ *   --accent-ink          text drawn on top of --accent
+ *   --accent-text         the accent used AS TEXT on --bg/--surface (≥ 4.5:1);
+ *                         same as --accent on dark palettes, darker in light
+ *   --uncommon-text       "Uncommon" rarity tag text (kind-1 blue, text-safe)
+ *   --danger-text         "Reset everything" text (kind-0 red, text-safe)
+ *   --glyph               glyph colour drawn on top of a kind colour (≥ 3:1 on
+ *                         every kind, so the shape cue survives any palette)
+ *   --locked              greyed-out swatch for locked palettes
+ */
+
+/* ---------- Meadow (default, dark) --------------------------------- */
+:root,
+html[data-palette="meadow"] {
+  color-scheme: dark;
+
+  --kind-0: #ff6b6b;   /* Poppy      — coral red      */
+  --kind-1: #4f8dff;   /* Bluebell   — clear blue      */
+  --kind-2: #ffd54a;   /* Buttercup  — bright yellow   */
+  --kind-3: #c77dff;   /* Lavender   — violet          */
+  --kind-4: #3ddc97;   /* Clover     — mint green      */
+  --kind-5-solid: #e9f2ff;
+  --kind-5: linear-gradient(135deg, #ffd1dc 0%, #fff3b0 30%, #b8ffe3 60%, #c9d8ff 100%);
+
+  --bg: #0e1116;
+  --surface: #171c23;
+  --surface-2: #212833;
+  --text: #eef2f6;
+  --text-dim: #9aa5b3;
+  --line: rgba(255, 255, 255, 0.08);
+
+  --accent: #f3c04e;
+  --accent-ink: #1a1405;
+  --accent-text: var(--accent);
+  --uncommon-text: var(--kind-1);
+  --danger-text: var(--kind-0);
+  --glyph: rgba(0, 0, 0, 0.55);
+  --locked: #3a414c;
+}
+
+/* The default palette follows the device's light/dark preference.
+   Other palettes are deliberate moods and stay as designed. */
+@media (prefers-color-scheme: light) {
+  :root,
+  html[data-palette="meadow"] {
+    color-scheme: light;
+    --bg: #f4f1ea;
+    --surface: #ffffff;
+    --surface-2: #ebe6da;
+    --text: #1d2229;
+    --text-dim: #5b6572;
+    --line: rgba(0, 0, 0, 0.08);
+    --accent: #d9a126;
+    --accent-ink: #1a1405;
+    /* Text-safe variants: gold/blue/red read at ≥ 4.5:1 on the light surfaces. */
+    --accent-text: #7a5300;
+    --uncommon-text: #1f4fae;
+    --danger-text: #b1302b;
+    --glyph: rgba(0, 0, 0, 0.72);
+    --locked: #c9c3b6;
+
+    --kind-0: #e8544f;
+    --kind-1: #3b78e7;
+    --kind-2: #f2c233;
+    --kind-3: #a85ee8;
+    --kind-4: #2bb37a;
+  }
+}
+
+/* ---------- Dusk (warm, low light) -------------------------------- */
+html[data-palette="dusk"] {
+  color-scheme: dark;
+
+  --kind-0: #ff7f6e;   /* Poppy     — salmon        */
+  --kind-1: #6ea8ff;   /* Bluebell  — periwinkle    */
+  --kind-2: #ffe08a;   /* Buttercup — pale gold     */
+  --kind-3: #d49cff;   /* Lavender  — lilac         */
+  --kind-4: #5fe3b1;   /* Clover    — seafoam       */
+  --kind-5-solid: #ffe9d6;
+  --kind-5: linear-gradient(135deg, #ffd6c4 0%, #ffe9a8 35%, #c8f5e4 70%, #e4d4ff 100%);
+
+  --bg: #1a1218;
+  --surface: #251a22;
+  --surface-2: #33242f;
+  --text: #f7ecef;
+  --text-dim: #b39aa8;
+  --line: rgba(255, 220, 230, 0.1);
+
+  --accent: #ff9f6e;
+  --accent-ink: #2a1208;
+  --accent-text: var(--accent);
+  --uncommon-text: var(--kind-1);
+  --danger-text: var(--kind-0);
+  --glyph: rgba(20, 0, 10, 0.55);
+  --locked: #4a3843;
+}
+
+/* ---------- Tidepool (cool, oceanic) ------------------------------ */
+html[data-palette="tidepool"] {
+  color-scheme: dark;
+
+  --kind-0: #ff7a90;   /* Poppy     — coral pink    */
+  --kind-1: #4ea3ff;   /* Bluebell  — sea blue      */
+  --kind-2: #ffe36b;   /* Buttercup — sand yellow   */
+  --kind-3: #b48cff;   /* Lavender  — sea violet    */
+  --kind-4: #45e0c0;   /* Clover    — turquoise     */
+  --kind-5-solid: #dcfbff;
+  --kind-5: linear-gradient(135deg, #cdf7ff 0%, #ffe9a8 35%, #ffd0dc 70%, #d2d9ff 100%);
+
+  --bg: #08141b;
+  --surface: #0f1f29;
+  --surface-2: #163040;
+  --text: #e6f6fb;
+  --text-dim: #8fb1bf;
+  --line: rgba(180, 230, 255, 0.1);
+
+  --accent: #ffd36b;
+  --accent-ink: #1a1405;
+  --accent-text: var(--accent);
+  --uncommon-text: var(--kind-1);
+  --danger-text: var(--kind-0);
+  --glyph: rgba(0, 20, 30, 0.6);
+  --locked: #284251;
+}
+
+/* ---------- Night Garden (deep, moonlit) -------------------------- */
+/* `night-garden` is accepted as an alias (the engine's unlock id). */
+html[data-palette="night"],
+html[data-palette="night-garden"] {
+  color-scheme: dark;
+
+  --kind-0: #ff6f8e;   /* Poppy     — rose          */
+  --kind-1: #6c8cff;   /* Bluebell  — indigo blue   */
+  --kind-2: #f6e27a;   /* Buttercup — moon yellow   */
+  --kind-3: #cf8cff;   /* Lavender  — orchid        */
+  --kind-4: #4fe0a0;   /* Clover    — night mint    */
+  --kind-5-solid: #f3f0ff;
+  --kind-5: linear-gradient(135deg, #e8e0ff 0%, #fff6c2 35%, #c6fff0 70%, #ffd7ea 100%);
+
+  --bg: #07070f;
+  --surface: #10101c;
+  --surface-2: #1a1a2c;
+  --text: #f0eefc;
+  --text-dim: #9b98b8;
+  --line: rgba(220, 210, 255, 0.1);
+
+  --accent: #c9b6ff;
+  --accent-ink: #15102a;
+  --accent-text: var(--accent);
+  --uncommon-text: var(--kind-1);
+  --danger-text: var(--kind-0);
+  --glyph: rgba(10, 0, 30, 0.55);
+  --locked: #2a2a40;
+}

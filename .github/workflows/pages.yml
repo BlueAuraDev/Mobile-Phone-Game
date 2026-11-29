@@ -1,0 +1,46 @@
+# Deploy the repository root to GitHub Pages on every push to the default
+# branch. The game is static ES modules, so there is no build step; the only
+# preparation is copying the service worker to the site root so it can control
+# the whole app (GitHub Pages cannot send the Service-Worker-Allowed header).
+#
+# One-time setup: repository Settings → Pages → Source: "GitHub Actions".
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare site
+        run: |
+          # Service worker must sit at the site root to get root scope on Pages.
+          cp public/sw.js sw.js
+          # Opt out of Jekyll so folders/files starting with "_" are served as-is.
+          touch .nojekyll
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
