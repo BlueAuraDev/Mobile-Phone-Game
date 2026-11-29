@@ -1,0 +1,14 @@
+{
+  "name": "bloom-run",
+  "version": "0.1.0",
+  "description": "A pocket roguelite puzzle designed around ADHD-friendly play: instant feedback, no timers, nothing lost by stopping.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node tools/serve.mjs",
+    "test": "node --test tests/unit",
+    "test:e2e": "node tests/e2e/smoke.mjs",
+    "icons": "node tools/make-icons.mjs"
+  },
+  "license": "MIT"
+}
