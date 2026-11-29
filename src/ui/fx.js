@@ -22,7 +22,7 @@
  *   setSettings(obj)       swap the settings object
  */
 
-import { T } from './i18n.js';
+import { T, fmt } from './i18n.js';
 
 const KIND_VARS = ['--kind-0', '--kind-1', '--kind-2', '--kind-3', '--kind-4', '--kind-5-solid'];
 
@@ -46,6 +46,10 @@ function ensureStyles() {
       animation: fx-pop-rise-big 900ms cubic-bezier(.2,.8,.2,1) forwards;
     }
     .fx-pop .label { display:block; font-size:.7em; letter-spacing:.04em; opacity:.9; }
+    .fx-pop .charms {
+      display:block; font-size:.6em; font-weight:700; margin-top:3px; opacity:.95;
+      color: var(--accent-text, var(--accent)); letter-spacing:.01em;
+    }
     @keyframes fx-pop-rise {
       0%   { opacity: 0; transform: translate(-50%, -50%) scale(.7); }
       15%  { opacity: 1; transform: translate(-50%, -60%) scale(1.05); }
@@ -129,7 +133,7 @@ export function makeFx(layer, deps = {}) {
    * larger, accent-coloured, with a "Bloom!" label. Always shown, even
    * under reduce-effects (DESIGN.md keeps score pops on).
    */
-  function scorePop(x, y, text, big = false) {
+  function scorePop(x, y, text, big = false, sub = null) {
     if (!layer) return;
     const el = document.createElement('div');
     el.className = 'fx-pop' + (big ? ' big' : '');
@@ -146,8 +150,32 @@ export function makeFx(layer, deps = {}) {
       el.appendChild(label);
     }
     el.appendChild(document.createTextNode(String(text)));
+    if (sub) {
+      const line = document.createElement('span');
+      line.className = 'charms';
+      line.textContent = sub;
+      el.appendChild(line);
+    }
     layer.appendChild(el);
     autoRemove(el, big ? 900 : 700);
+  }
+
+  /** Trim a float multiplier for display: 2 → "2", 1.5 → "1.5", 1.75 → "1.75". */
+  const fmtNum = (n) => String(Math.round(n * 100) / 100);
+
+  /**
+   * "Sunlight ×2 · Hive +60 · +1": the charms that applied to a clear, up to
+   * two names, then a count of the rest (docs/FIRST_RUN_UX.md §5).
+   */
+  function breakdownText(breakdown) {
+    if (!Array.isArray(breakdown) || breakdown.length === 0) return null;
+    const parts = breakdown.slice(0, 2).map((b) => (
+      typeof b.mult === 'number'
+        ? fmt(T.hud.popMult, { name: b.label, mult: fmtNum(b.mult) })
+        : fmt(T.hud.popAdd, { name: b.label, add: fmtNum(b.add) })
+    ));
+    if (breakdown.length > 2) parts.push(fmt(T.hud.popMore, { n: breakdown.length - 2 }));
+    return parts.join(T.hud.popSep);
   }
 
   /**
@@ -181,6 +209,16 @@ export function makeFx(layer, deps = {}) {
     trimParticles();
   }
 
+  /**
+   * Remove any score pops still fading. Called before a card is shown so the
+   * last clear's "+180 / Sunlight ×2" never ghosts across the card text
+   * (#fx stacks above #screens). Particles and the flash are left alone.
+   */
+  function clearPops() {
+    if (!layer) return;
+    for (const el of layer.querySelectorAll('.fx-pop')) el.remove();
+  }
+
   /** Brief full-screen accent flash (board won, Full Bloom). No-op under reduce-effects. */
   function flash() {
     if (!layer || reduced()) return;
@@ -196,12 +234,13 @@ export function makeFx(layer, deps = {}) {
 
   /**
    * Full feedback for an engine `clear` event at client (x, y).
-   *   ev: { points, k, kind, bloom }
+   *   ev: { points, k, kind, bloom, breakdown }
    * Bloom: big pop, bigger burst, chime, 10-30-10 haptic (haptics.bloom()).
+   * When charms applied, the pop carries a smaller second line naming them.
    */
   function clear(ev, x, y) {
     const big = !!(ev && ev.bloom);
-    scorePop(x, y, `+${ev && ev.points != null ? ev.points : ''}`, big);
+    scorePop(x, y, `+${ev && ev.points != null ? ev.points : ''}`, big, breakdownText(ev && ev.breakdown));
     const kind = ev && ev.kind != null ? ev.kind : 0;
     const k = ev && ev.k ? ev.k : 2;
     burst(x, y, kind, big ? 26 : 8 + k * 2);
@@ -251,10 +290,12 @@ export function makeFx(layer, deps = {}) {
     scorePop,
     burst,
     flash,
+    clearPops,
     // additive
     sound,
     haptic,
     clear,
+    breakdownText,
     invalid,
     boardWon,
     runWon,

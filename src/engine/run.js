@@ -23,7 +23,7 @@
  * Dead boards: a grid with no tappable group (and no Compost singleton move)
  * is reshuffled deterministically through the run rng, at board start and
  * after every clear, so Zen can be tapped forever and a Season board can
- * always be won or lost. The UI receives `{ type:'reshuffle', cells }`.
+ * always be won or lost. The UI receives `{ type:'reshuffle', cells, from }`.
  * The additive action `{ type:'reshuffle' }` lets a controller repair a run
  * saved by an older build; it is invalid unless the board really is dead.
  */
@@ -44,6 +44,16 @@ export const FULL_BLOOM_SEEDS = 200;
 export const BLOOM_SIZE = 6;
 /** Flat seeds for clearing any board, so a win on the last move never reads "+0". */
 export const BOARD_CLEAR_SEEDS = 5;
+
+/**
+ * Seeds paid for clearing a board (before Seed Bank): the flat
+ * BOARD_CLEAR_SEEDS plus one payment per leftover move. Thrift raises
+ * seedsPerMove to 10. Shared with the UI so charm examples quote the same
+ * totals the board-cleared card shows.
+ */
+export function boardClearSeeds(leftoverMoves, seedsPerMove = SEEDS_PER_MOVE) {
+  return BOARD_CLEAR_SEEDS + Math.max(0, leftoverMoves) * seedsPerMove;
+}
 /** Max attempts to shuffle a dead board before falling back to a fresh grid. */
 const RESHUFFLE_TRIES = 25;
 
@@ -138,9 +148,18 @@ export function step(state, action) {
  * onboarding. Works in any phase as long as there is a grid.
  */
 export function hintIndex(state) {
+  const g = hintGroup(state);
+  return g ? g[0] : null;
+}
+
+/**
+ * Every index of the best available group, or null. Additive helper so the
+ * onboarding pulse can mark the whole group rather than one tile.
+ */
+export function hintGroup(state) {
   if (!state || !state.grid || !Array.isArray(state.grid.cells)) return null;
   const g = bestGroupOf(state.grid);
-  return g ? g[0] : null;
+  return g ? g.slice() : null;
 }
 
 /**
@@ -232,11 +251,14 @@ function startBoard(s, rng, boardIndex, events) {
 /**
  * Reshuffle a dead board (no legal tap) deterministically: permute the
  * existing tiles via the rng until a group of 2+ exists, falling back to a
- * fresh grid after RESHUFFLE_TRIES. Emits `reshuffle` with the new cells.
- * No-op when the player still has a move. Returns true if it reshuffled.
+ * fresh grid after RESHUFFLE_TRIES. Emits `reshuffle` with the new cells and
+ * the dead cells it replaced (`from`, so the UI can paint the dead board
+ * before fading it out). No-op when the player still has a move. Returns
+ * true if it reshuffled.
  */
 function ensureTappable(s, rng, events) {
   if (s.phase !== 'play' || !s.grid || hasMove(s)) return false;
+  const from = s.grid.cells.slice();
   let cells = s.grid.cells;
   let tries = 0;
   do {
@@ -245,7 +267,7 @@ function ensureTappable(s, rng, events) {
   } while (!bestGroupOf({ ...s.grid, cells }) && tries < RESHUFFLE_TRIES);
   s.grid = { ...s.grid, cells };
   if (!bestGroupOf(s.grid)) s.grid = makeGrid(rng); // practically unreachable
-  events.push({ type: 'reshuffle', cells: s.grid.cells.slice() });
+  events.push({ type: 'reshuffle', cells: s.grid.cells.slice(), from });
   return true;
 }
 
@@ -295,7 +317,7 @@ function winBoard(s, rng, events) {
   // Every board awards seeds (DESIGN.md → Reward): a flat BOARD_CLEAR_SEEDS,
   // plus leftover moves, plus Seed Bank.
   const leftoverMoves = Math.max(0, s.moves);
-  const seedsEarned = BOARD_CLEAR_SEEDS + leftoverMoves * seedsPerMove + seedBankSeeds(s);
+  const seedsEarned = boardClearSeeds(leftoverMoves, seedsPerMove) + seedBankSeeds(s);
   s.seeds += seedsEarned;
   s.carryScore = carry;
   events.push({ type: 'boardWon', boardIndex: s.boardIndex, seedsEarned, leftoverMoves });

@@ -37,13 +37,21 @@
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 
-  /* Tile size: fit 6 columns in the width, 7 rows in the leftover height. */
+  /* Tile size: fit 6 columns in the width, 7 rows in the leftover height.
+     --board-h uses plain vh here; the dvh version below is guarded by
+     @supports because a custom property holding an unknown unit is only
+     rejected at computed-value time, which would collapse every consumer of
+     --tile (iOS < 15.4, Chrome Android < 108). */
   --board-w: calc(100vw - var(--gutter) * 2);
-  --board-h: calc(100dvh - var(--hud-h) - var(--bottom-h) - var(--safe-top) - var(--safe-bottom) - 24px);
+  --board-h: calc(100vh - var(--hud-h) - var(--bottom-h) - var(--safe-top) - var(--safe-bottom) - 24px);
   --grid-pad: 2px; /* .grid padding, leaves room for focus rings / hint glow */
+  /* The coach/hint pill (#toast) lives in the flow above the grid, so its
+     height is always reserved and it can never cover the top row of tiles. */
+  --toast-h: calc(0.9rem * 1.35 + 16px);
+  --toast-gap: 10px;
   --tile: min(
     calc((var(--board-w) - var(--grid-pad) * 2 - var(--gap) * 5) / 6),
-    calc((var(--board-h) - var(--grid-pad) * 2 - var(--gap) * 6) / 7),
+    calc((var(--board-h) - var(--toast-h) - var(--toast-gap) - var(--grid-pad) * 2 - var(--gap) * 6) / 7),
     72px
   );
 
@@ -52,6 +60,12 @@
   line-height: 1.35;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+}
+
+@supports (height: 100dvh) {
+  :root {
+    --board-h: calc(100dvh - var(--hud-h) - var(--bottom-h) - var(--safe-top) - var(--safe-bottom) - 24px);
+  }
 }
 
 /* Large-text accessibility toggle: everything in rem scales ~1.2×. */
@@ -93,6 +107,14 @@ button:focus-visible {
   outline-offset: 2px;
 }
 
+/* Engines without :focus-visible (iOS < 15.4) still get a ring on keyboard focus. */
+@supports not selector(:focus-visible) {
+  button:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
 .visually-hidden {
   position: absolute !important;
   width: 1px;
@@ -112,6 +134,12 @@ button:focus-visible {
   padding-bottom: var(--safe-bottom);
   max-width: 480px;
   margin: 0 auto;
+}
+
+/* `inert` fallback (iOS < 15.5, Chrome < 102): while a screen is open the
+   shell is aria-hidden; make sure it cannot take pointer input either. */
+#app[aria-hidden="true"] {
+  pointer-events: none;
 }
 
 /* ---------- Top status bar ------------------------------------------- */
@@ -140,12 +168,43 @@ button:focus-visible {
 
 .status-row .moves.low {
   color: var(--accent-text, var(--accent));
+  font-weight: 600;
 }
 
 .target {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.target-caption {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* First-run coach beat 2: the bar and the moves label pulse once (1.2 s). */
+@keyframes coach-pulse {
+  0%, 100% { transform: scale(1); filter: brightness(1); }
+  25%      { transform: scale(1.06); filter: brightness(1.35); }
+  60%      { transform: scale(1.03); filter: brightness(1.2); }
+}
+
+.target.coach,
+.status-row .moves.coach {
+  animation: coach-pulse 1.2s var(--ease-out);
+  transform-origin: center;
+}
+
+.target.coach .target-bar {
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb, 243, 192, 78), 0.35);
+}
+
+.status-row .moves.coach {
+  color: var(--accent-text, var(--accent));
 }
 
 .target-bar {
@@ -169,6 +228,14 @@ button:focus-visible {
 .target-bar.won .target-fill {
   width: 100% !important;
   box-shadow: 0 0 12px var(--accent);
+  animation: bar-flash 700ms ease-out;
+}
+
+/* Board won: the full bar flashes gold. */
+@keyframes bar-flash {
+  0%   { filter: brightness(1); }
+  30%  { filter: brightness(1.9); }
+  100% { filter: brightness(1); }
 }
 
 .target-label {
@@ -197,31 +264,38 @@ button:focus-visible {
 /* ---------- Board area ----------------------------------------------- */
 #board {
   display: flex;
+  flex-direction: column; /* #toast above the .grid, both centred */
   align-items: center;
   justify-content: center;
+  gap: var(--toast-gap);
   padding: 0 var(--gutter);
   min-height: 0; /* lets the grid row shrink instead of overflowing */
+  min-width: 0;  /* a long nowrap #toast truncates instead of widening #app */
   position: relative;
 }
 
-/* Onboarding / hint one-liner floating just above the board */
+/* Input grace right after an overlay closes: the second half of a double-tap
+   on a card must not land on the board underneath (main.js toggles this). */
+#board.settling .grid {
+  pointer-events: none;
+}
+
+/* Onboarding / hint one-liner sitting just above the board. It is a flow
+   item (not absolutely positioned) so its height is always reserved: --tile
+   subtracts --toast-h + --toast-gap from the height budget, which means the
+   pill never overlaps the top row of tiles or the HUD, even on short
+   viewports or with large text. When hidden it keeps its space (opacity 0)
+   so the grid does not jump when a coach line appears. */
 #toast {
-  position: absolute;
-  left: 50%;
-  /* The grid is vertically centred in #board; sit just above its top edge.
-     On short viewports the gap shrinks, so clamp the pill inside #board
-     (it may then overlap the top row of tiles, never the HUD above). */
-  --grid-h: calc(var(--tile) * 7 + var(--gap) * 6 + var(--grid-pad) * 2);
-  --toast-h: calc(0.9rem * 1.35 + 16px);
-  top: max(2px, calc(50% - var(--grid-h) / 2 - 10px - var(--toast-h)));
-  transform: translate(-50%, 0);
+  flex: 0 0 auto;
+  min-height: var(--toast-h);
   padding: 8px 14px;
   border-radius: 999px;
   background: var(--surface-2);
   color: var(--text);
   font-size: 0.9rem;
   white-space: nowrap;
-  max-width: calc(100% - var(--gutter) * 2);
+  max-width: 100%; /* #board's content box already sits inside the gutters */
   overflow: hidden;
   text-overflow: ellipsis;
   opacity: 0;
@@ -285,6 +359,17 @@ button:focus-visible {
   transform: scale(1.15);
 }
 
+/* The slot whose charm just fired bumps for 300 ms (docs/FIRST_RUN_UX.md §5). */
+@keyframes slot-bump {
+  0%   { transform: scale(1); }
+  40%  { transform: scale(1.22); box-shadow: 0 0 0 3px rgba(var(--accent-rgb, 243, 192, 78), 0.45); }
+  100% { transform: scale(1); }
+}
+
+.charm-slot.bump {
+  animation: slot-bump 300ms var(--ease-out);
+}
+
 .icon-btn {
   width: 48px;
   height: 48px;
@@ -301,6 +386,29 @@ button:focus-visible {
 
 .icon-btn:active {
   transform: scale(0.94);
+}
+
+/* Narrow phones (iPhone SE / 5s class, < 360 px): shrink the charm slots and
+   the menu button so the bottom bar never forces #app wider than the viewport
+   (5 × 44 px + gaps + 48 px + gutters = 344 px, which clipped the HUD). */
+@media (max-width: 359px) {
+  #bottom {
+    gap: 8px;
+  }
+  .charm-slots {
+    gap: 6px;
+  }
+  .charm-slot {
+    width: 40px;
+    height: 40px;
+    flex-basis: 40px;
+    font-size: 1.15rem;
+  }
+  .icon-btn {
+    width: 44px;
+    height: 44px;
+    flex-basis: 44px;
+  }
 }
 
 /* ---------- FX layer -------------------------------------------------- */
@@ -320,6 +428,12 @@ button:focus-visible {
     --t-shake: 0ms;
     --t-ui: 60ms;
   }
+  .target.coach,
+  .status-row .moves.coach,
+  .charm-slot.bump,
+  .target-bar.won .target-fill {
+    animation: none;
+  }
 }
 
 /* Landscape phones: we are portrait-only, keep things sane rather than tiny */
@@ -332,12 +446,14 @@ button:focus-visible {
 
 /* ---------- Zen Garden: no target, no charms ------------------------- */
 #app.mode-zen .target-bar,
+#app.mode-zen .target-caption,
 #app.mode-zen .charm-slots {
   visibility: hidden;
 }
 
 /* While a full (non-card) screen is open, hide the shell entirely so the
-   HUD never bleeds through during the screen's entry animation. */
-body:has(#screens.open .screen:not(.card-screen)) #app {
+   HUD never bleeds through during the screen's entry animation. The class is
+   toggled by screens.js (no :has() dependency, so every engine hides it). */
+body.full-screen-open #app {
   visibility: hidden;
 }

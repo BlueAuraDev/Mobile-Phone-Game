@@ -21,7 +21,8 @@
  *     Spawned tiles drop in from above the first row. Resolves after 220 ms.
  *   - shake(i): 2 px wiggle for an invalid tap (no-op under reduce-effects or
  *     the OS prefers-reduced-motion setting).
- *   - pulse(i|null): breathing highlight for onboarding; null stops it.
+ *   - pulse(i|indices|null): breathing highlight for onboarding (a whole
+ *     group when given an array); null stops it.
  *   - setHint(i|null): Lantern ring; null clears it.
  *
  * Pointer handling: `pointerdown` for instant response. Only the primary
@@ -108,7 +109,8 @@ export function mountBoard(root, { onTap } = {}) {
   root.appendChild(gridEl);
 
   let reduceEffects = false;
-  let pulsing = null;
+  /** Set of pulsing indices (onboarding group). */
+  let pulsing = new Set();
   let hinted = null;
   let locked = false; // hard input lock, only when the caller asks for one (setLocked / render opts)
 
@@ -159,7 +161,7 @@ export function mountBoard(root, { onTap } = {}) {
     }
     kinds[i] = kind;
     // Re-apply persistent decorations.
-    if (pulsing === i) b.classList.add('pulse');
+    if (pulsing.has(i)) b.classList.add('pulse');
     if (hinted === i) b.classList.add('hint');
   }
 
@@ -207,8 +209,13 @@ export function mountBoard(root, { onTap } = {}) {
       const b = tiles[i];
       if (b) b.style.transitionDelay = '';
     }
-    // Keep them hidden: mark as empty so a tap on the hole is ignored until render().
-    for (const i of indices) kinds[i] = EMPTY;
+    // Keep them hidden: mark as empty so a tap on the hole is ignored until
+    // render() — unless a render() during the wait already repainted the tile
+    // (a new run started mid-animation), in which case it is live again.
+    for (const i of indices) {
+      const b = tiles[i];
+      if (b && b.classList.contains('clearing')) kinds[i] = EMPTY;
+    }
   }
 
   /**
@@ -271,11 +278,12 @@ export function mountBoard(root, { onTap } = {}) {
     setTimeout(() => b.classList.remove('shake'), ms + 20);
   }
 
-  /** Onboarding / hint breathing. Pass null to stop. */
+  /** Onboarding breathing: one index, an array of indices (a group), or null to stop. */
   function pulse(index) {
-    if (pulsing != null && tiles[pulsing]) tiles[pulsing].classList.remove('pulse');
-    pulsing = Number.isInteger(index) ? index : null;
-    if (pulsing != null && tiles[pulsing]) tiles[pulsing].classList.add('pulse');
+    for (const i of pulsing) if (tiles[i]) tiles[i].classList.remove('pulse');
+    const list = Array.isArray(index) ? index : Number.isInteger(index) ? [index] : [];
+    pulsing = new Set(list.filter((i) => Number.isInteger(i) && tiles[i]));
+    for (const i of pulsing) tiles[i].classList.add('pulse');
   }
 
   /** Lantern hint ring. Pass null to clear. */
@@ -321,9 +329,12 @@ export function mountBoard(root, { onTap } = {}) {
 /* ======================================================================
  * HUD helper (additive, not part of the contract).
  *
- * mountHud(appRoot, { charmById }) → { update(view), toast(text|null), flashWon() }
+ * mountHud(appRoot, { charmById }) →
+ *   { update(view), toast(text|null, ms?), flashWon(), highlightGoal(), bumpSlots(ids) }
  *   view: { boardIndex, moves, score, target, charms:[ids|{glyph,name}],
  *           mode: 'season'|'daily'|'zen', gentle?:boolean }
+ *   highlightGoal()  pulses the target bar + moves label once (coach beat 2)
+ *   bumpSlots(ids)   300 ms bump on the slots holding those charms (a charm fired)
  * Uses the element ids declared in index.html.
  * ==================================================================== */
 export function mountHud(appRoot = document, { charmById } = {}) {
@@ -333,6 +344,8 @@ export function mountHud(appRoot = document, { charmById } = {}) {
   const scoreLabel = q('#score-label');
   const targetBar = q('#target-bar');
   const targetFill = q('#target-fill');
+  const targetCaption = q('#target-caption');
+  const targetWrap = targetBar ? targetBar.parentElement : null;
   const slotsRoot = q('#charms');
   const toastEl = q('#toast');
   const slots = slotsRoot ? Array.from(slotsRoot.querySelectorAll('.charm-slot')) : [];
@@ -365,8 +378,10 @@ export function mountHud(appRoot = document, { charmById } = {}) {
     }
     if (movesLabel) {
       movesLabel.textContent = zen ? T.hud.movesInfinite : plural(T.hud.move, T.hud.moves, moves);
-      movesLabel.classList.toggle('low', !zen && moves <= 2);
+      // Accent at ≤ 3 so the countdown reads as a resource before it is gone.
+      movesLabel.classList.toggle('low', !zen && moves <= 3);
     }
+    if (targetCaption) targetCaption.textContent = T.hud.targetCaption;
     if (scoreLabel) {
       scoreLabel.textContent = zen
         ? fmt(T.hud.scoreOnly, { score })
@@ -389,12 +404,14 @@ export function mountHud(appRoot = document, { charmById } = {}) {
         slot.textContent = '';
         slot.setAttribute('aria-label', T.hud.emptySlot);
         slot.title = '';
+        delete slot.dataset.charm;
         if ('disabled' in slot) slot.disabled = true;
         return;
       }
       const charm = resolveCharm(c);
       slot.className = 'charm-slot filled';
       slot.textContent = charm.glyph || '✦';
+      slot.dataset.charm = charm.id;
       // Tapping a filled slot opens the Charm Book (wired by the controller).
       slot.setAttribute('aria-label', `${fmt(T.hud.charmSlot, { name: charm.name || charm.id })}. ${charm.blurb || ''}`.trim());
       slot.title = charm.name || '';
@@ -425,5 +442,28 @@ export function mountHud(appRoot = document, { charmById } = {}) {
     if (targetBar) targetBar.classList.add('won');
   }
 
-  return { update, toast, flashWon };
+  /** Re-run a one-shot CSS animation class on an element. */
+  function replay(el, cls, ms) {
+    if (!el) return;
+    el.classList.remove(cls);
+    void el.offsetWidth; // restart the keyframes
+    el.classList.add(cls);
+    setTimeout(() => el.classList.remove(cls), ms);
+  }
+
+  /** Coach beat 2: pulse the target bar and the moves label once (1.2 s). */
+  function highlightGoal() {
+    replay(targetWrap, 'coach', 1300);
+    replay(movesLabel, 'coach', 1300);
+  }
+
+  /** A charm fired: bump its slot for 300 ms. */
+  function bumpSlots(ids) {
+    const want = new Set((ids || []).map((c) => (typeof c === 'object' && c ? c.id : c)));
+    for (const slot of slots) {
+      if (slot.dataset.charm && want.has(slot.dataset.charm)) replay(slot, 'bump', 320);
+    }
+  }
+
+  return { update, toast, flashWon, highlightGoal, bumpSlots };
 }

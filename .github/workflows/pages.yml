@@ -31,6 +31,11 @@ jobs:
 
       - name: Prepare site
         run: |
+          # Stamp the deploy into the shell cache version so every push
+          # invalidates the cache-first app shell (sw.js only re-installs
+          # when its bytes change).
+          sed -i "s/const CACHE_VERSION = '[^']*'/const CACHE_VERSION = '${GITHUB_SHA::8}'/" public/sw.js
+          grep -q "CACHE_VERSION = '${GITHUB_SHA::8}'" public/sw.js
           # Service worker must sit at the site root to get root scope on Pages.
           cp public/sw.js sw.js
           # Opt out of Jekyll so folders/files starting with "_" are served as-is.

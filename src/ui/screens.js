@@ -16,6 +16,8 @@
  *   unlocks                 UNLOCKS array (palette thresholds); has a fallback
  *   onUiTap()               called on every button press (for audio.tapUi)
  *   onNavigate(name, props) optional observer, called on every show()
+ *   applyScore(ctx, charms) engine scorer; lets draft cards show a computed
+ *                           example line ("A group of 4 poppies: 160 → 320")
  *
  * Screen props — each screen takes its data plus callbacks (all optional,
  * a missing callback simply does nothing):
@@ -26,17 +28,28 @@
  *             relabels Season as "start fresh", so Home never hides a run.
  *   recap     { boardIndex, charms:[ids], moves, score, target, mode,
  *               onContinue, onFresh }
- *   draft     { options:[ids], firstVisit, onPick(id), onSkip }
+ *   draft     { options:[ids], onPick(id), onSkip }   (firstVisit is ignored:
+ *               the explanatory sub-line is always shown)
  *   replace   { held:[ids], incoming:id, onReplace(outId, inId), onSkip }
- *   boardWon  { boardIndex, seedsEarned, leftoverMoves, fullBloom, onDismiss }
+ *   boardWon  { boardIndex, seedsEarned, leftoverMoves, fullBloom, firstTime,
+ *               hasDraft, onNext }  — explicit primary button, no tap-anywhere
+ *               (onDismiss is accepted as an alias of onNext)
  *   runEnd    { won, mode, seeds, bestGroup, boardsCleared, unlocks:[{type,id}],
- *               nextUnlockIn?, minutesToday, gentleNext, onReplant, onHome }
- *   settings  { settings?, lifetimeSeeds, unlockedPalettes:[ids], onBack, onReset }
- *   charmBook { unlockedCharmIds:[ids], heldCharmIds?:[ids], onBack }
+ *               nextUnlockIn?, minutesToday, gentleNext, boardIndex?, target?,
+ *               score?, onReplant, onHome }
+ *   settings  { settings?, lifetimeSeeds, unlockedPalettes:[ids], hapticsSupported?,
+ *               onBack, onReset }
+ *   charmBook { unlockedCharmIds:[ids], heldCharmIds?:[ids], scrollTo?:id, onBack }
  *   zenPause  { mode?, minutesToday?, onResume, onHome, onSettings, onCharmBook? }
  *
  * While a screen is open the game shell (#app) is made `inert` + aria-hidden
  * so focus and screen readers cannot wander onto the board behind a dialog.
+ * Engines without `inert` get pointer-events: none (CSS on [aria-hidden]) and
+ * tabindex=-1 on the shell's buttons instead.
+ *
+ * Input grace: a freshly shown screen ignores pointer input for SETTLE_MS
+ * (class `settling`, pointer-events: none) so the second half of a double-tap
+ * on the previous screen cannot press a button the player has not seen yet.
  *
  * `show()` replaces whatever screen is visible. `hide()` closes the overlay.
  * Charm ids are resolved to objects through deps.charmById, so engine data
@@ -45,6 +58,7 @@
 
 import { T, fmt, plural } from './i18n.js';
 import { GLYPHS } from './board.js';
+import { boardClearSeeds } from '../engine/run.js';
 
 const BOARDS = 8;
 const TOTAL_CHARMS = 24;
@@ -54,6 +68,8 @@ const PALETTE_ALIASES = { 'night-garden': 'night' };
 const canonPalette = (id) => PALETTE_ALIASES[id] || id;
 /** Fallback thresholds if deps.unlocks is not supplied (mirrors DESIGN.md). */
 const PALETTE_SEEDS_FALLBACK = { meadow: 0, dusk: 700, tidepool: 1800, night: 3500 };
+/** Pointer-input grace after a screen appears (see header). */
+const SETTLE_MS = 300;
 /** data-testid per settings toggle (tests/e2e/smoke.mjs contract). */
 const TOGGLE_TESTIDS = { sound: 'toggle-sound', haptics: 'toggle-haptics', reduceEffects: 'toggle-reduce', largeText: 'toggle-large' };
 
@@ -159,12 +175,109 @@ export function mountScreens(root, deps = {}) {
     return h('span', { class: `rarity ${r}` }, T.draft.rarity[r] || r);
   }
 
+  // ----- charm examples (computed from the hooks, formatted here) ---------
+  /** A scoring context with nothing special going on: a group of 4 of `kind`. */
+  const neutralCtx = (kind, extra = {}) => ({
+    k: 4, kind, kindsInGroup: new Set([kind]), isFullColumn: false,
+    boardMoveIndex: 1, lastK: 0, maxKThisBoard: 9, charmCount: 1, ...extra,
+  });
+
+  /** Score `ctx` with just this charm held; null when applyScore is unavailable. */
+  function score(ctx, c) {
+    if (typeof deps.applyScore !== 'function') return null;
+    try {
+      const r = deps.applyScore(ctx, [c]);
+      return r && Array.isArray(r.breakdown) && r.breakdown.length ? r.points : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The one flower kind a colour charm boosts (0–4), or null. */
+  function colourKindOf(c) {
+    if (!c.hooks || typeof c.hooks.scoreMods !== 'function') return null;
+    const hits = [0, 1, 2, 3, 4].filter((kind) => score(neutralCtx(kind), c) != null);
+    return hits.length === 1 ? hits[0] : null;
+  }
+
+  /**
+   * One truthful example line per charm, computed from its hooks on a
+   * representative situation (docs/FIRST_RUN_UX.md §4). Null when nothing
+   * fits (the blurb then stands alone).
+   */
+  function exampleFor(c) {
+    const hooks = (c && c.hooks) || {};
+    try {
+      if (typeof hooks.scoreMods === 'function') {
+        const base4 = 160;
+        const kind = colourKindOf(c);
+        if (kind != null) {
+          return fmt(T.draft.exColour, { flowers: T.draft.flowersPlural[kind], before: base4, after: score(neutralCtx(kind), c) });
+        }
+        const any = score(neutralCtx(0), c);
+        if (any != null) {
+          const withThree = score(neutralCtx(0, { charmCount: 3 }), c);
+          if (withThree != null && withThree !== any) return fmt(T.draft.exMoon, { before: base4, after: withThree });
+          return fmt(T.draft.exAny, { before: base4, after: any });
+        }
+        const first = score(neutralCtx(0, { boardMoveIndex: 0 }), c);
+        if (first != null) return fmt(T.draft.exFirstClear, { before: base4, after: first });
+        const pair = score(neutralCtx(0, { k: 2 }), c);
+        if (pair != null) return fmt(T.draft.exPair, { before: 40, after: pair });
+        const column = score(neutralCtx(0, { k: 7, isFullColumn: true }), c);
+        if (column != null) return fmt(T.draft.exColumn, { before: 490, after: column });
+        const twin = score(neutralCtx(0, { lastK: 4 }), c);
+        if (twin != null) return fmt(T.draft.exTwin, { before: base4, after: twin });
+        const biggest = score(neutralCtx(0, { k: 6, maxKThisBoard: 3 }), c);
+        if (biggest != null) return fmt(T.draft.exBiggest, { before: 360, after: biggest });
+        const bloom = score(neutralCtx(0, { k: 6 }), c);
+        if (bloom != null) return fmt(T.draft.exBloom, { before: 360, after: bloom });
+      }
+      if (typeof hooks.boardStart === 'function') {
+        const p = hooks.boardStart({ charms: [c.id] }) || {};
+        if (typeof p.movesDelta === 'number' && p.movesDelta) return fmt(T.draft.exMoves, { before: 10, after: 10 + p.movesDelta });
+        if (typeof p.targetMult === 'number' && p.targetMult !== 1) return fmt(T.draft.exTarget, { before: 300, after: Math.round(300 * p.targetMult) });
+      }
+      if (typeof hooks.boardWin === 'function') {
+        const p = hooks.boardWin({ score: 500, target: 300, moves: 3 }) || {};
+        // Quote the same total the board-cleared card shows (flat bonus + per-move).
+        if (typeof p.seedsPerMove === 'number') return fmt(T.draft.exSeedsPerMove, { before: boardClearSeeds(3), after: boardClearSeeds(3, p.seedsPerMove) });
+        if (typeof p.carryScore === 'number' && p.carryScore) return fmt(T.draft.exCarry, { carry: p.carryScore });
+      }
+      if (typeof hooks.onClear === 'function') {
+        const p = hooks.onClear({ k: 6, kind: 0, kindsInGroup: new Set([0]) }, { pollenCounter: 3 }) || {};
+        if (typeof p.movesDelta === 'number' && p.movesDelta > 0) return T.draft.exRefund;
+        if (p.spawnWildInCleared) return T.draft.exSpawnWild;
+        if (p.plantWild) return T.draft.exPlantWild;
+        if (p.shuffleOne) return T.draft.exShuffle;
+      }
+      if (hooks.allowSingleton === true) return T.draft.exCompost;
+      if (hooks.hint === true) return T.draft.exHint;
+      if (hooks.wildIsAllKinds === true) return T.draft.exRainbow;
+      if (typeof hooks.seedsPer50 === 'number' && hooks.seedsPer50) return fmt(T.draft.exSeedBank, { seeds: Math.floor(400 / 50) * hooks.seedsPer50 });
+    } catch {
+      /* an example is a nicety; never let it break the draft */
+    }
+    return null;
+  }
+
+  /** Small flower tile in its palette colour (e.g. a red ● before "Poppies"). */
+  function kindDot(kind) {
+    return h('span', {
+      class: 'kind-dot',
+      'aria-hidden': 'true',
+      style: { background: `var(--kind-${kind})` },
+    }, GLYPHS[kind]);
+  }
+
   /**
    * Charm card used by draft / replace / charm book.
    *   opts.onClick     makes it a <button>
    *   opts.locked      greyed glyph, shows unlock seeds
    *   opts.incoming    highlighted as the new charm
    *   opts.held        marked as currently in the player's pouch
+   *   opts.example     add the computed example line
+   *   opts.go          chevron in the last column (a tappable choice)
    */
   function charmCard(charm, opts = {}) {
     const c = charmById(charm);
@@ -172,18 +285,23 @@ export function mountScreens(root, deps = {}) {
     const meta = opts.locked
       ? fmt(T.charmBook.locked, { seeds: c.unlockSeeds })
       : opts.held ? T.charmBook.held : null;
+    const kind = colourKindOf(c);
+    const example = opts.example ? exampleFor(c) : null;
+    const last = meta ? h('span', { class: 'charm-meta' }, meta)
+      : opts.go ? h('span', { class: 'charm-go', 'aria-hidden': 'true' }, '›') : null;
     return h(tag, {
       type: opts.onClick ? 'button' : null,
-      class: `charm-card${opts.locked ? ' locked' : ''}${opts.incoming ? ' incoming' : ''}${opts.selected ? ' selected' : ''}${opts.held ? ' held' : ''}${meta ? '' : ' no-meta'}`,
+      class: `charm-card${opts.locked ? ' locked' : ''}${opts.incoming ? ' incoming' : ''}${opts.selected ? ' selected' : ''}${opts.held ? ' held' : ''}${last ? '' : ' no-meta'}`,
       dataset: { charm: c.id, testid: `charm-${c.id}` },
-      'aria-label': opts.onClick ? `${c.name}. ${c.blurb}` : null,
+      'aria-label': opts.onClick ? `${c.name}. ${c.blurb}${example ? `. ${example}` : ''}` : null,
       onClick: opts.onClick ? () => { call(deps.onUiTap); opts.onClick(c); } : null,
     },
       h('span', { class: 'charm-glyph', 'aria-hidden': 'true' }, c.glyph),
       h('span', { class: 'charm-text' },
         h('span', { class: 'charm-name' }, c.name, opts.showRarity ? rarityTag(c.rarity) : null),
-        h('span', { class: 'charm-blurb' }, c.blurb || '')),
-      meta ? h('span', { class: 'charm-meta' }, meta) : null
+        h('span', { class: 'charm-blurb' }, kind != null ? kindDot(kind) : null, c.blurb || ''),
+        example ? h('span', { class: 'charm-example', 'data-testid': 'charm-example' }, kind != null ? kindDot(kind) : null, example) : null),
+      last
     );
   }
 
@@ -271,18 +389,38 @@ export function mountScreens(root, deps = {}) {
 
     // --------------------------------------------------------------- draft
     draft(p = {}) {
+      const el = h('section', { class: 'screen card-screen', 'data-screen': 'draft' });
       const cards = h('div', { class: 'charm-cards' },
         ...(p.options || []).map((id) => charmCard(id, {
           showRarity: true,
+          example: true,
+          go: true,
           onClick: (c) => call(p.onPick, c.id),
         })));
-      return h('section', { class: 'screen card-screen', 'data-screen': 'draft' },
-        h('div', { class: 'card pop' },
-          h('h2', { text: T.draft.title }),
-          p.firstVisit ? h('p', { class: 'lead', text: T.draft.firstVisit }) : null,
-          cards,
-          h('div', { class: 'actions' },
-            btn(T.draft.skip, p.onSkip, { cls: 'quiet', attrs: { 'data-testid': 'btn-skip' } }))));
+      // "What are charms?" → a four-line sheet over the draft.
+      function openExplainer() {
+        const sheet = h('div', { class: 'confirm', role: 'dialog', 'aria-modal': 'true', 'data-testid': 'sheet-charms' },
+          h('div', { class: 'card' },
+            h('h2', { text: T.draft.explainerTitle }),
+            h('ul', { class: 'explainer' }, ...T.draft.explainer.map((t) => h('li', { text: t }))),
+            h('div', { class: 'actions' },
+              btn(T.draft.explainerClose, () => sheet.remove(), { cls: 'primary', attrs: { 'data-testid': 'btn-explainer-close' } }))));
+        el.append(sheet);
+      }
+      const link = h('button', {
+        type: 'button',
+        class: 'link-btn',
+        'data-testid': 'btn-what-charms',
+        onClick: () => { call(deps.onUiTap); openExplainer(); },
+      }, T.draft.whatAreCharms);
+      el.append(h('div', { class: 'card pop' },
+        h('h2', { text: T.draft.title }),
+        h('p', { class: 'lead', text: T.draft.subtitle }),
+        link,
+        cards,
+        h('div', { class: 'actions' },
+          btn(T.draft.skip, p.onSkip, { cls: 'quiet', attrs: { 'data-testid': 'btn-skip' } }))));
+      return el;
     },
 
     // ------------------------------------------------------------- replace
@@ -308,23 +446,20 @@ export function mountScreens(root, deps = {}) {
     // ------------------------------------------------------------ boardWon
     boardWon(p = {}) {
       const left = p.leftoverMoves | 0;
-      const leftText = left === 0 ? T.boardWon.leftoverNone
-        : left === 1 ? T.boardWon.leftoverOne : fmt(T.boardWon.leftover, { n: left });
-      const dismiss = () => { call(deps.onUiTap); call(p.onDismiss); };
-      const el = h('section', {
-        class: 'screen card-screen',
-        'data-screen': 'boardWon',
-        role: 'button',
-        tabindex: '0',
-        onClick: dismiss,
-        onKeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') dismiss(); },
-      },
+      const seeds = p.seedsEarned | 0;
+      const line = left === 0 ? fmt(T.boardWon.lineNone, { seeds })
+        : left === 1 ? fmt(T.boardWon.lineOne, { seeds }) : fmt(T.boardWon.line, { seeds, n: left });
+      const next = p.onNext || p.onDismiss;
+      const label = p.hasDraft === false ? T.boardWon.nextBoard : T.boardWon.pickCharm;
+      return h('section', { class: 'screen card-screen', 'data-screen': 'boardWon' },
         h('div', { class: 'card centered pop' },
           h('h2', { text: p.fullBloom ? T.boardWon.fullBloom : fmt(T.boardWon.title, { n: (p.boardIndex | 0) + 1 }) }),
-          h('div', { class: 'big-number', text: fmt(T.boardWon.seeds, { seeds: p.seedsEarned | 0 }) }),
-          h('p', { class: 'lead', text: leftText }),
-          h('p', { class: 'muted', text: T.boardWon.tap })));
-      return el;
+          h('p', { class: 'lead', text: T.boardWon.filled }),
+          h('p', { class: 'lead board-won-line', 'data-testid': 'board-won-line', text: line }),
+          p.firstTime ? h('p', { class: 'lead', 'data-testid': 'board-won-first', text: T.boardWon.firstTime }) : null,
+          p.firstTime ? h('p', { class: 'muted', text: T.boardWon.seedsHint }) : null,
+          h('div', { class: 'actions' },
+            btn(label, next, { cls: 'primary', attrs: { 'data-testid': 'btn-board-next' } }))));
     },
 
     // -------------------------------------------------------------- runEnd
@@ -349,7 +484,11 @@ export function mountScreens(root, deps = {}) {
 
       function renderActions() {
         actions.replaceChildren(
-          btn(T.runEnd.replant, p.onReplant, { cls: 'primary', attrs: { 'data-testid': 'btn-replant' } }),
+          btn(T.runEnd.replant, p.onReplant, {
+            cls: 'primary stacked centered',
+            sub: p.mode === 'daily' ? T.runEnd.replantHintDaily : T.runEnd.replantHint,
+            attrs: { 'data-testid': 'btn-replant' },
+          }),
           btn(T.runEnd.home, p.onHome, { cls: 'quiet', attrs: { 'data-testid': 'btn-home' } }));
       }
 
@@ -389,11 +528,17 @@ export function mountScreens(root, deps = {}) {
         p.bestGroup ? stat(T.runEnd.bestGroup, fmt(T.runEnd.bestGroupValue, { k: p.bestGroup | 0 })) : null,
         !zen && p.boardsCleared != null ? stat(T.runEnd.boardsCleared, `${p.boardsCleared | 0} / ${BOARDS}`) : null);
 
+      // Why the season ended, in one factual line (docs/FIRST_RUN_UX.md §6).
+      const why = !won && !zen && Number.isFinite(p.target)
+        ? h('p', { class: 'lead', 'data-testid': 'run-end-why', text: fmt(T.runEnd.outOfMoves, { n: (p.boardIndex | 0) + 1, target: p.target | 0, score: p.score | 0 }) })
+        : null;
+
       const el = h('section', { class: 'screen', 'data-screen': 'runEnd' },
         h('div', { class: 'screen-body' },
           h('div', { class: 'card centered pop' },
             h('h1', { text: title }),
-            h('p', { class: 'lead', text: subtitle }),
+            why,
+            h('p', { class: won ? 'lead' : 'muted', text: subtitle }),
             zen ? null : stats,
             p.gentleNext ? h('p', { class: 'muted', text: T.runEnd.gentleNext }) : null,
             unlockHost,
@@ -411,12 +556,13 @@ export function mountScreens(root, deps = {}) {
       const unlocked = new Set((p.unlockedPalettes || ['meadow']).map(canonPalette));
       const lifetime = p.lifetimeSeeds | 0;
 
-      function toggleRow(key, label, hint) {
+      function toggleRow(key, label, hint, disabled = false) {
         const row = h('button', {
           type: 'button',
           class: 'setting-row',
           role: 'switch',
           'aria-checked': s[key] ? 'true' : 'false',
+          'aria-disabled': disabled ? 'true' : null,
           dataset: { setting: key, testid: TOGGLE_TESTIDS[key] || `toggle-${key}` },
         },
           h('span', { class: 'setting-text' },
@@ -425,6 +571,7 @@ export function mountScreens(root, deps = {}) {
           h('span', { class: 'switch', 'aria-hidden': 'true' }));
         row.addEventListener('click', () => {
           call(deps.onUiTap);
+          if (disabled) return;
           const next = !s[key];
           s[key] = next; // optimistic; the controller is the source of truth via onSettings
           row.setAttribute('aria-checked', next ? 'true' : 'false');
@@ -481,7 +628,10 @@ export function mountScreens(root, deps = {}) {
         topbar(T.settings.title, p.onBack),
         h('div', { class: 'screen-body' },
           toggleRow('sound', T.settings.sound),
-          toggleRow('haptics', T.settings.haptics),
+          // iOS has no Vibration API: say so instead of offering a dead switch.
+          p.hapticsSupported === false
+            ? toggleRow('haptics', T.settings.haptics, T.settings.hapticsUnavailable, true)
+            : toggleRow('haptics', T.settings.haptics),
           toggleRow('reduceEffects', T.settings.reduceEffects, T.settings.reduceEffectsHint),
           toggleRow('largeText', T.settings.largeText),
           h('h3', { text: T.settings.palette }),
@@ -505,7 +655,20 @@ export function mountScreens(root, deps = {}) {
       const count = charms.filter((c) => unlocked.has(c.id)).length;
 
       const list = h('div', { class: 'charm-book-list' },
-        ...sorted.map((c) => charmCard(c, { locked: !unlocked.has(c.id), held: held.has(c.id), showRarity: true })));
+        ...sorted.map((c) => charmCard(c, {
+          locked: !unlocked.has(c.id),
+          held: held.has(c.id),
+          showRarity: true,
+          example: true,
+          selected: !!p.scrollTo && c.id === p.scrollTo,
+        })));
+      // Opened from a charm slot: bring that charm into view once mounted.
+      if (p.scrollTo) {
+        requestAnimationFrame(() => {
+          const card = list.querySelector(`[data-charm="${p.scrollTo}"]`);
+          try { if (card) card.scrollIntoView({ block: 'center' }); } catch { /* ignore */ }
+        });
+      }
 
       const key = h('div', { class: 'flower-key' },
         ...T.charmBook.flowers.map((name, k) => h('span', { class: 'key-item' },
@@ -566,14 +729,37 @@ export function mountScreens(root, deps = {}) {
   }
 
   // ----- public API -------------------------------------------------------
-  /** The game shell behind the overlay: inert while a screen is open. */
+  /**
+   * The game shell behind the overlay: inert while a screen is open. Without
+   * native `inert` (iOS < 15.5, Chrome < 102) the CSS rule on
+   * #app[aria-hidden="true"] removes pointer input and the shell's buttons
+   * get tabindex=-1 so a hardware keyboard cannot Tab onto the board.
+   */
+  const hasInert = typeof HTMLElement !== 'undefined' && 'inert' in HTMLElement.prototype;
   function setShellInert(on) {
     const app = document.getElementById('app');
     if (!app) return;
-    try { app.inert = on; } catch { /* older engines */ }
+    if (hasInert) {
+      try { app.inert = on; } catch { /* ignore */ }
+    }
     if (on) app.setAttribute('aria-hidden', 'true');
     else app.removeAttribute('aria-hidden');
+    if (hasInert) return;
+    for (const el of app.querySelectorAll('button, [tabindex]')) {
+      if (on) {
+        if (el.dataset.prevTabindex == null) {
+          el.dataset.prevTabindex = el.getAttribute('tabindex') ?? '';
+          el.setAttribute('tabindex', '-1');
+        }
+      } else if (el.dataset.prevTabindex != null) {
+        if (el.dataset.prevTabindex === '') el.removeAttribute('tabindex');
+        else el.setAttribute('tabindex', el.dataset.prevTabindex);
+        delete el.dataset.prevTabindex;
+      }
+    }
   }
+
+  let settleTimer = null;
 
   function show(name, props = {}) {
     const build = builders[name];
@@ -586,6 +772,12 @@ export function mountScreens(root, deps = {}) {
     root.classList.add('open');
     root.dataset.screen = name;
     setShellInert(true);
+    // Hide the shell entirely under full screens (a class, so no :has() needed).
+    document.body.classList.toggle('full-screen-open', !el.classList.contains('card-screen'));
+    // Input grace: ignore pointer input until the player has had time to see it.
+    el.classList.add('settling');
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(() => el.classList.remove('settling'), SETTLE_MS);
     // Every screen carries a stable hook for the e2e smoke test.
     if (!el.dataset.testid) el.dataset.testid = `screen-${name}`;
     current = { name, el };
@@ -601,6 +793,8 @@ export function mountScreens(root, deps = {}) {
     root.replaceChildren();
     root.classList.remove('open');
     delete root.dataset.screen;
+    document.body.classList.remove('full-screen-open');
+    clearTimeout(settleTimer);
     setShellInert(false);
     current = null;
     call(deps.onNavigate, null);

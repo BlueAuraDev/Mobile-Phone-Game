@@ -21,6 +21,11 @@ pool and cosmetic palettes; they are never spent on power. Alongside the
 default **Season** there is a **Daily** (same seed for everyone, best-of-today
 only) and **Zen Garden** (no targets, no move limit, soft ambient chords).
 
+> **iOS Safari note.** Progress lives in `localStorage`. Safari (not the
+> Home-Screen install) can clear script-written storage after seven days without
+> a visit, and the Home-Screen copy keeps its own separate save. Adding Bloom Run
+> to the Home Screen keeps your garden safe.
+
 ## ADHD-friendly by design
 
 Bloom Run was designed from the research in
@@ -116,6 +121,15 @@ absent.
   Home is shown). A board saved with no legal move is reshuffled on Continue.
 - **Input.** Taps are never silently dropped: a tap during the ~200 ms clear
   animation is buffered and replayed against the tile the player saw.
+- **Charm examples.** The example line on each draft / Charm Book card is
+  computed from the charm's hooks, and the Thrift example quotes the same
+  total the board-cleared card shows (flat 5 + 3 spare moves: "20 → 35
+  seeds"), via `boardClearSeeds()` from `src/engine/run.js`.
+- **Layout.** The coach / hint pill above the board always has its own row
+  (it never covers the top tiles, even on a 568 px tall screen or with large
+  text), score pops are cleared the moment a card opens so they never ghost
+  over its text, and below 360 px wide the charm slots shrink to 40 px so the
+  HUD and menu button stay fully on screen.
 
 ## Folder layout
 

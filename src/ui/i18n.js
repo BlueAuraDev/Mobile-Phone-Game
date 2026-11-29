@@ -34,9 +34,10 @@ export const T = {
   // ----- HUD (top status bar + bottom bar) ------------------------------
   hud: {
     board: 'Board {n} of {total}',
-    moves: '{n} moves',
-    move: '1 move',
+    moves: '{n} moves left',
+    move: '1 move left',
     movesInfinite: 'Zen',
+    targetCaption: 'Target',
     zenLabel: 'Zen Garden',
     scoreOf: '{score} / {target}',
     scoreOnly: '{score}',
@@ -44,9 +45,16 @@ export const T = {
     charmSlot: 'Charm: {name}',
     menu: 'Pause and menu',
     bloom: 'Bloom!',
-    onboardingTap: 'Tap a group of matching flowers',
+    // First-run coach lines (≤ 9 words each, docs/FIRST_RUN_UX.md §1).
+    coachTap: 'Tap any group of 2+ matching flowers',
+    coachFill: 'Fill the bar before your moves run out',
     gentleSoil: 'Gentle soil',
     reshuffled: 'No matches left, so the garden rearranged itself',
+    // Score-pop breakdown line: "+320  Sunlight ×2 · Hive +60 · +1"
+    popMult: '{name} ×{mult}',
+    popAdd: '{name} +{add}',
+    popMore: '+{n}',
+    popSep: ' · ',
   },
 
   // ----- Home -----------------------------------------------------------
@@ -92,9 +100,42 @@ export const T = {
   // ----- Charm draft ----------------------------------------------------
   draft: {
     title: 'Pick a charm',
-    firstVisit: 'Charms change how you score. Pick one, it’s yours for the run.',
+    subtitle: 'Charms change how you score. One pick, kept for the whole run.',
     skip: 'Skip for now',
+    take: 'Take',
     rarity: { common: 'Common', uncommon: 'Uncommon', rare: 'Rare' },
+    whatAreCharms: 'What are charms?',
+    explainerTitle: 'Charms',
+    explainer: [
+      'Charms change how you score for the rest of the run.',
+      'They stack: every charm you hold applies to every clear it fits.',
+      'You can hold up to five. A sixth asks you to swap one out.',
+      'The Charm Book lists all 24, found or not, with their rules.',
+    ],
+    explainerClose: 'Got it',
+    // Example lines, computed from the charm hooks (screens.js fills the numbers).
+    flowersPlural: ['poppies', 'bluebells', 'buttercups', 'lavender', 'clover', 'wilds'],
+    exColour: 'A group of 4 {flowers}: {before} → {after}',
+    exFirstClear: 'First clear of a board, 4 flowers: {before} → {after}',
+    exBloom: 'A Bloom of 6: {before} → {after}',
+    exBiggest: 'A group of 6, your biggest yet: {before} → {after}',
+    exPair: 'A pair: {before} → {after}',
+    exColumn: 'A whole column of 7: {before} → {after}',
+    exTwin: 'Two groups of 4 in a row: {before} → {after}',
+    exMoon: 'A group of 4 with 3 charms held: {before} → {after}',
+    exAny: 'A group of 4: {before} → {after}',
+    exMoves: 'Every board: {before} → {after} moves',
+    exTarget: 'Board 1 target: {before} → {after}',
+    exSeedsPerMove: '3 moves to spare: {before} → {after} seeds',
+    exCarry: 'Finish 200 over target: +{carry} points next board',
+    exRefund: 'A Bloom of 6 gives its move back',
+    exSpawnWild: 'A Bloom of 6 leaves a Wild behind',
+    exPlantWild: 'Clears 3, 6, 9… each plant a Wild',
+    exSeedBank: 'Score 400 on a board: +{seeds} seeds',
+    exCompost: 'A lone flower turns Wild for one move',
+    exHint: 'Your best group is ringed on the board',
+    exRainbow: 'A Wild in a group counts as every colour',
+    exShuffle: 'One tile changes colour after each clear',
   },
 
   // ----- Replace (all five slots full) ----------------------------------
@@ -109,13 +150,21 @@ export const T = {
 
   // ----- Board won ------------------------------------------------------
   boardWon: {
-    title: 'Board {n} cleared',
+    title: 'Board {n} cleared!',
     fullBloom: 'Full Bloom!',
+    filled: 'You filled the bar.',
     seeds: '+{seeds} seeds',
+    line: '+{seeds} seeds · {n} moves spare',
+    lineOne: '+{seeds} seeds · 1 move spare',
+    lineNone: '+{seeds} seeds · right on the line',
     leftover: '{n} moves to spare',
     leftoverOne: '1 move to spare',
     leftoverNone: 'Right on the line',
-    tap: 'Tap to continue',
+    // (no tap-anywhere dismissal: the card has an explicit button)
+    firstTime: 'Next, pick a charm. Charms boost your score for the rest of the run.',
+    seedsHint: 'Seeds unlock new charms and palettes. You never lose them.',
+    pickCharm: 'Pick a charm',
+    nextBoard: 'Next board',
   },
 
   // ----- Run end (win or season end) ------------------------------------
@@ -124,6 +173,7 @@ export const T = {
     titleEnded: 'Season ended',
     subtitleWon: 'All eight boards, in bloom.',
     subtitleEnded: 'Every seed you gathered is yours to keep.',
+    outOfMoves: 'Out of moves on board {n}. The target was {target}; you reached {score}.',
     subtitleZen: 'Thanks for sitting in the garden.',
     seeds: 'Seeds earned',
     bestGroup: 'Best group',
@@ -139,8 +189,10 @@ export const T = {
     unlockPalette: 'New palette: {name}',
     unlockNext: 'Next',
     replant: 'Replant',
+    replantHint: 'Start a new season',
+    replantHintDaily: 'Replay today’s garden',
     home: 'Home',
-    gentleNext: 'Next season: gentle soil (targets eased 10%)',
+    gentleNext: 'Gentle soil is on for your next run (targets eased 10%).',
   },
 
   // ----- Settings -------------------------------------------------------
@@ -148,6 +200,7 @@ export const T = {
     title: 'Settings',
     sound: 'Sound',
     haptics: 'Haptics',
+    hapticsUnavailable: 'Not available on this device',
     reduceEffects: 'Reduce effects',
     reduceEffectsHint: 'Fewer particles and flashes',
     largeText: 'Large text',
@@ -180,10 +233,11 @@ export const T = {
     starter: 'Starter',
     howToPlay: 'How to play',
     rules: [
-      'Tap a group of two or more matching flowers to clear it.',
+      'Tap any group of 2+ matching flowers to clear it.',
+      'Fill the bar before your moves run out to clear the board.',
+      'Clear the board, then pick a charm. Charms boost your score for the rest of the run.',
+      'Charms stack and you can hold up to five. This book lists them all.',
       'Bigger groups score much more. Six or more is a Bloom.',
-      'Reach the target before your ten moves run out to win the board.',
-      'Between boards, pick a charm. Charms stack and change how you score.',
     ],
     glyphKey: 'Flower key',
     flowers: ['Poppy', 'Bluebell', 'Buttercup', 'Lavender', 'Clover', 'Wild'],

@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WILD, EMPTY, idx } from '../../src/engine/grid.js';
 import {
-  BOARDS_PER_RUN, MOVES_PER_BOARD, SLOTS, FULL_BLOOM_SEEDS, BOARD_CLEAR_SEEDS,
-  targetFor, newRun, step, hintIndex, hasMove,
+  BOARDS_PER_RUN, MOVES_PER_BOARD, SLOTS, FULL_BLOOM_SEEDS, BOARD_CLEAR_SEEDS, SEEDS_PER_MOVE,
+  boardClearSeeds, targetFor, newRun, step, hintIndex, hintGroup, hasMove,
 } from '../../src/engine/run.js';
 import { bestGroup } from '../../src/engine/grid.js';
 import { gridFrom, uniformGrid, noGroupsGrid } from './helpers.mjs';
@@ -410,6 +410,14 @@ test('step never throws: garbage actions, bad indices, corrupt states', () => {
   }
 });
 
+test('hintGroup returns every index of the best group (hintIndex is its first tile)', () => {
+  assert.equal(hintGroup(scenario({ grid: noGroupsGrid() })), null);
+  assert.equal(hintGroup(null), null);
+  const g = hintGroup(scenario({ grid: pairGrid() }));
+  assert.ok(Array.isArray(g) && g.length === 2 && g[0] === idx(6, 0));
+  assert.equal(hintGroup(scenario({ grid: uniformGrid(4) })).length, 42);
+});
+
 test('hintIndex points at the best group, null when none / no grid', () => {
   assert.equal(hintIndex(scenario({ grid: noGroupsGrid() })), null);
   assert.equal(hintIndex(null), null);
@@ -424,6 +432,18 @@ test('Thrift: leftover moves give 10 seeds each (9 → 90, +5 flat)', () => {
   const { state, events } = step(scenario({ grid: uniformGrid(0), charms: ['thrift'] }), { type: 'tap', index: 0 });
   assert.equal(find(events, 'boardWon').seedsEarned, 95);
   assert.equal(state.seeds, 95);
+});
+
+test('boardClearSeeds: flat bonus + leftover × rate, shared by the engine and the draft example', () => {
+  assert.equal(boardClearSeeds(3), BOARD_CLEAR_SEEDS + 3 * SEEDS_PER_MOVE); // 20, what the card shows
+  assert.equal(boardClearSeeds(3, 10), BOARD_CLEAR_SEEDS + 3 * 10);         // 35, the Thrift example
+  assert.equal(boardClearSeeds(0), BOARD_CLEAR_SEEDS);
+  assert.equal(boardClearSeeds(-2), BOARD_CLEAR_SEEDS, 'never negative');
+  // The engine pays exactly this (plus Seed Bank) on a win.
+  const plain = step(scenario({ grid: uniformGrid(0) }), { type: 'tap', index: 0 });
+  assert.equal(find(plain.events, 'boardWon').seedsEarned, boardClearSeeds(9));
+  const thrift = step(scenario({ grid: uniformGrid(0), charms: ['thrift'] }), { type: 'tap', index: 0 });
+  assert.equal(find(thrift.events, 'boardWon').seedsEarned, boardClearSeeds(9, 10));
 });
 
 test('Mulch: 10% of leftover board score carries into the next board score', () => {
@@ -567,6 +587,7 @@ test('reshuffle is deterministic, keeps the multiset of tiles, and emits a reshu
   assert.deepEqual(a.state.grid.cells, b.state.grid.cells, 'same rng state → same shuffle');
   assert.equal(a.events[0].type, 'reshuffle');
   assert.deepEqual(a.events[0].cells, a.state.grid.cells);
+  assert.deepEqual(a.events[0].from, noGroupsGrid().cells, 'the event carries the dead cells it replaced');
   assert.ok(bestGroup(a.state.grid), 'a group exists afterwards');
   assert.deepEqual(a.state.grid.cells.slice().sort(), noGroupsGrid().cells.slice().sort(), 'same tiles, rearranged');
   assert.ok(hasMove(a.state));

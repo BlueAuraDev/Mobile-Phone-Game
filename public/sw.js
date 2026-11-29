@@ -6,7 +6,9 @@
  *   - App shell (index.html, every module under src/, styles, manifest,
  *     icons) is precached on install under a VERSIONED cache name and served
  *     cache-first. Bump CACHE_VERSION whenever any listed file changes; the
- *     old cache is deleted on activate.
+ *     old cache is deleted on activate. The Pages workflow also stamps the
+ *     commit SHA into CACHE_VERSION on every deploy, so installed players
+ *     never run a new index.html against stale cached modules.
  *   - Navigation requests (opening the app) are network-first so a fresh
  *     deploy is picked up when online, falling back to the cached index.html
  *     when offline.
@@ -22,7 +24,7 @@
  *   a repository sub-path such as https://user.github.io/Mobile-Phone-Game/.
  */
 
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 const CACHE_NAME = `bloomrun-shell-${CACHE_VERSION}`;
 
 /** App-shell files, relative to the registration scope (the app root). */

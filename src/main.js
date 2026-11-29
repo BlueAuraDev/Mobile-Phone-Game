@@ -15,19 +15,26 @@
  *   - exposes `window.__bloom` for the e2e smoke test when `?test` is set.
  *
  * Input timing: the engine is synchronous, so a tap is applied the instant it
- * lands whenever the board on screen matches the engine grid. During the
- * ~200 ms "clear" phase of a previous tap the board still shows the old grid,
- * so a tap made then is buffered and replayed (remapped through the pending
- * gravity moves) as soon as the new grid is painted. No tap is ever dropped
- * silently.
+ * lands whenever the board on screen matches the engine grid. While a clear
+ * is animating (pop + fall, ~450 ms) the board is `busy`: taps made then are
+ * queued (oldest first, up to MAX_PENDING_TAPS) and replayed one per paint,
+ * each remapped through the gravity moves of every step it straddles, so the
+ * tile the player aimed at is the tile that clears. A tap beyond the queue
+ * gets a shake + tick, never silence. The only taps deliberately ignored are
+ * the ~300 ms after an overlay closes: the second half of a double-tap on a
+ * card must not land on the board underneath.
+ *
+ * Robustness: every animation chain is guarded by a watchdog that re-renders
+ * from state if a paint is overdue, and a chain bails out (resolving any
+ * board-won card it is waiting on) when the run it belongs to is replaced.
  *
  * Contracts: docs/ARCHITECTURE.md. Engine is pure; this file owns all time
  * (Date via the session clock), randomness for seeds, and the DOM wiring.
  */
 
-import { newRun, step, hintIndex, hasMove, targetFor, BOARDS_PER_RUN } from './engine/run.js';
+import { newRun, step, hintIndex, hintGroup, hasMove, targetFor, BOARDS_PER_RUN } from './engine/run.js';
 import { makeRng } from './engine/rng.js';
-import { CHARMS, charmById } from './engine/charms.js';
+import { CHARMS, charmById, applyScore } from './engine/charms.js';
 import { UNLOCKS, unlockedFor, newlyUnlocked } from './engine/unlocks.js';
 import { WILD, COLS, ROWS } from './engine/grid.js';
 import { mountBoard, mountHud } from './ui/board.js';
@@ -62,9 +69,11 @@ const defaultProfile = () => ({
   dailyBest: null, // { date: 'YYYY-MM-DD', seeds }
   consecutiveLosses: 0,
   playedMsByDay: {},
-  // Extras (additive): onboarding + first-draft explainer flags, and unlocks
-  // earned by banking an abandoned run that still need announcing.
+  // Extras (additive): first-run coach done, first board-cleared card
+  // explained, first draft seen (legacy), and unlocks earned by banking an
+  // abandoned run that still need announcing.
   onboarded: false,
+  boardWonExplained: false,
   draftSeen: false,
   pendingUnlocks: [],
 });
@@ -153,9 +162,11 @@ const screens = mountScreens(document.getElementById('screens'), {
   unlocks: UNLOCKS,
   onSettings,
   onUiTap: () => fx.tapUi(),
+  applyScore,
 });
 const menuBtn = document.getElementById('menu-btn');
 const charmSlots = document.getElementById('charms');
+const boardEl = document.getElementById('board');
 
 // ----- Input timing (see header) ------------------------------------------
 /** True while the board on screen is behind the engine (a clear is animating). */
@@ -163,12 +174,27 @@ let busy = false;
 /** Steps dispatched / steps whose final grid has been painted. */
 let dispatchedNo = 0;
 let paintedNo = 0;
-/** A tap made while busy: replayed once the board catches up. */
-let pendingTap = null;
-/** Remap for the step whose clear phase is on screen: { cleared:Set, moves:Map(from→to) }. */
-let inflight = null;
+/** Number of the step whose final grid the DOM currently shows. */
+let shownStep = 0;
+/** Taps made while busy, oldest first: { index, pointer, asOf } (asOf = shownStep when tapped). */
+let pendingTaps = [];
+const MAX_PENDING_TAPS = 4;
+/** Per-step remaps for queued taps: stepNo → { cleared:Set, moves:Map(from→to), shuffled }. */
+const remaps = new Map();
 /** Serialises event handling so two quick steps never interleave animations. */
 let queue = Promise.resolve();
+/** Board taps before this time are ignored (an overlay just closed). */
+let ignoreTapsUntil = 0;
+const HIDE_GRACE_MS = 300;
+/** A menu / charm-slot action requested while busy; run at the next paint instead of dropped. */
+let afterPaint = null;
+/** Bumped whenever the live run is replaced so an in-flight chain bails out. */
+let runGen = 0;
+/** Resolver of the board-won card the current chain is waiting on (null otherwise). */
+let pendingCardResolve = null;
+/** Watchdog (docs/FIRST_RUN_UX.md §7): re-render from state if a paint is overdue. */
+let watchdog = null;
+const WATCHDOG_MS = 600;
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -237,12 +263,13 @@ function refreshHint(s = state) {
   board.setHint(lantern ? hintIndex(s) : null);
 }
 
-/** Paint the whole board + HUD from the current state. */
+/** Paint the whole board + HUD from the current state (the DOM is now current). */
 function renderAll() {
   if (!state) return;
   board.render(state.grid);
   updateHud(state);
   refreshHint(state);
+  shownStep = dispatchedNo;
 }
 
 /** Drop every tile in from above (fresh board). */
@@ -253,22 +280,39 @@ function animateBoardIn(grid = state && state.grid) {
 }
 
 /**
- * Onboarding: on board 1 of a player's first-ever run, pulse a tile of the
- * best group and show one line of copy. The copy vanishes on the first tap
- * of any kind (DESIGN.md); the pulse stays until the first successful clear
- * so a player whose first tap missed still has something to aim for.
+ * First-run coach (docs/FIRST_RUN_UX.md §1): three beats on board 1 of a
+ * player's first-ever Season or Daily run, never for returning players.
+ *   Beat 1  before the first clear: "Tap any group of 2+ matching flowers"
+ *           and the whole best group pulses (stays until a clear lands, so a
+ *           missed first tap still has something to aim for).
+ *   Beat 2  after the first clear: "Fill the bar before your moves run out"
+ *           and the target bar + moves label pulse once.
+ *   Beat 3  the bar fills: the board-cleared card explains what comes next.
+ * Coach lines never block input. `profile.onboarded` is set once the first
+ * board is won or the run ends.
  */
-let onboardingCopyDismissed = false;
-
-function maybeOnboard() {
-  const show = !!state && state.phase === 'play' && state.boardIndex === 0 && !profile.onboarded;
-  board.pulse(show ? hintIndex(state) : null);
-  hud.toast(show && !onboardingCopyDismissed ? T.hud.onboardingTap : null);
+function coachActive(s = state) {
+  return !!s && !profile.onboarded && (profile.runs | 0) === 0 && s.mode !== 'zen' && s.boardIndex === 0;
 }
 
-function dismissOnboardingCopy() {
-  onboardingCopyDismissed = true;
-  hud.toast(null);
+/** Beat 1 (or nothing): called whenever the board becomes visible. */
+function maybeOnboard() {
+  const show = coachActive() && state.phase === 'play';
+  if (show && (state.stats.clears | 0) === 0) {
+    board.pulse(hintGroup(state));
+    hud.toast(T.hud.coachTap);
+  } else {
+    board.pulse(null);
+    if (!show) hud.toast(null);
+  }
+}
+
+/** Beat 2: right after the first clear of the first board. */
+function coachAfterFirstClear(s) {
+  if (!coachActive(s) || (s.stats.clears | 0) !== 1) return;
+  board.pulse(null);
+  hud.toast(T.hud.coachFill, 6000);
+  hud.highlightGoal();
 }
 
 function endOnboarding() {
@@ -298,68 +342,172 @@ function dispatch(action, pointer = null) {
   updateHud(state);
   const snapshot = state;
   const n = ++dispatchedNo;
+  const gen = runGen;
   busy = true;
+  // A long fuse here: the chain may still be queued behind the previous one.
+  armWatchdog(n, WATCHDOG_MS * 3);
   queue = queue
-    .then(() => handleEvents(n, result.events, pointer, snapshot))
+    .then(() => handleEvents(n, result.events, pointer, snapshot, gen))
     .catch((err) => console.error('[bloom] event handling failed', err));
   return result;
+}
+
+/**
+ * Watchdog: if step `n` has not painted within `ms` and no screen is open,
+ * paint the live state and unlock input, so a lost animation callback can
+ * never freeze the board. A screen (card) legitimately waits for the player,
+ * so the check is simply re-armed while one is open.
+ */
+function armWatchdog(n, ms = WATCHDOG_MS) {
+  clearTimeout(watchdog);
+  watchdog = setTimeout(() => {
+    if (!busy || paintedNo >= n) return;
+    if (screens.currentName()) { armWatchdog(n); return; }
+    console.warn('[bloom] watchdog: animation chain overdue, re-rendering from state');
+    if (state && state.grid) {
+      board.render(state.grid, { force: true });
+      updateHud(state);
+      refreshHint(state);
+    }
+    shownStep = dispatchedNo;
+    painted(dispatchedNo);
+  }, ms);
+}
+
+/** Overlay closing → the board is live again, after a short grace (see header). */
+function hideScreens() {
+  cancelPendingCard();
+  screens.hide();
+  ignoreTapsUntil = performance.now() + HIDE_GRACE_MS;
+  if (boardEl) {
+    boardEl.classList.add('settling');
+    setTimeout(() => { if (performance.now() >= ignoreTapsUntil) boardEl.classList.remove('settling'); }, HIDE_GRACE_MS + 10);
+  }
+}
+
+/** Every screen goes through here so a pending board-won card is never orphaned. */
+function showScreen(name, props) {
+  if (name !== 'boardWon') cancelPendingCard();
+  fx.clearPops(); // a fading score pop must not render over the card
+  return screens.show(name, props);
+}
+
+/** Resolve (as "not acknowledged") the board-won card a chain is waiting on. */
+function cancelPendingCard() {
+  const resolve = pendingCardResolve;
+  pendingCardResolve = null;
+  if (resolve) resolve(false);
+}
+
+/** The live run is being replaced: any in-flight chain must stop touching the board. */
+function cancelChain() {
+  runGen += 1;
+  cancelPendingCard();
+  pendingTaps = [];
+  remaps.clear();
+  afterPaint = null;
 }
 
 /** Board tap from board.js (pointerdown). */
 function onTap(index, pointer) {
   if (!state) return;
-  if (!profile.onboarded) dismissOnboardingCopy();
+  // The second half of a double-tap on a card that just closed: not a move.
+  if (performance.now() < ignoreTapsUntil) return;
   const p = pointer ? { x: pointer.x, y: pointer.y } : null;
   if (busy) {
-    // Keep the first intent; a second tap within the clear phase is noise.
-    if (!pendingTap) pendingTap = { index, pointer: p };
+    if (pendingTaps.length < MAX_PENDING_TAPS) {
+      pendingTaps.push({ index, pointer: p, asOf: shownStep });
+    } else {
+      // Beyond the queue: say so (shake + tick) rather than drop it silently.
+      board.shake(index);
+      fx.invalid();
+    }
     return;
   }
   dispatch({ type: 'tap', index }, p);
 }
 
-/** The board now shows step `n`'s final grid: unlock input, replay a buffered tap. */
+/**
+ * The board now shows step `n`'s final grid: unlock input, run a deferred
+ * menu action, or replay the oldest queued tap (remapped through every step
+ * it straddles). The rest of the queue replays at the following paints.
+ */
 function painted(n) {
   paintedNo = Math.max(paintedNo, n);
   if (paintedNo !== dispatchedNo) return;
   busy = false;
-  const remap = inflight;
-  inflight = null;
-  const tap = pendingTap;
-  pendingTap = null;
-  if (!tap || !state || state.phase !== 'play' || screens.currentName()) return;
-  let index = tap.index;
-  if (remap) {
-    if (remap.cleared.has(index)) return; // tapped a tile that was popping
-    if (remap.moves.has(index)) index = remap.moves.get(index);
+  clearTimeout(watchdog);
+  const act = afterPaint;
+  afterPaint = null;
+  if (act) {
+    pendingTaps = [];
+    remaps.clear();
+    // Moot if this step ended the board: the card / run-end screen follows anyway.
+    if (state && state.phase === 'play') act();
+    return;
   }
-  dispatch({ type: 'tap', index }, tap.pointer);
+  if (!state || state.phase !== 'play' || screens.currentName()) {
+    pendingTaps = [];
+    remaps.clear();
+    return;
+  }
+  while (pendingTaps.length) {
+    const tap = pendingTaps.shift();
+    let index = tap.index;
+    let dropped = false;
+    for (let j = tap.asOf + 1; j <= paintedNo && !dropped; j++) {
+      const r = remaps.get(j);
+      if (!r) continue;
+      // A rearranged board cannot be mapped: the intent is gone with it.
+      if (r.shuffled || r.cleared.has(index)) dropped = true;
+      else if (r.moves.has(index)) index = r.moves.get(index);
+    }
+    if (dropped) continue;
+    dispatch({ type: 'tap', index }, tap.pointer);
+    return; // busy again; the remaining taps replay at the next paint
+  }
+  remaps.clear();
 }
 
-async function handleEvents(n, events, pointer, s) {
+async function handleEvents(n, events, pointer, s, gen) {
   const runWon = events.some((e) => e.type === 'runWon');
+  const hasDraft = events.some((e) => e.type === 'draft');
   const clearEv = events.find((e) => e.type === 'clear');
   const fallEv = events.find((e) => e.type === 'fall');
   const reshuffleEv = events.find((e) => e.type === 'reshuffle');
-  inflight = clearEv
-    ? { cleared: new Set(clearEv.indices), moves: new Map((fallEv ? fallEv.moves : []).map((m) => [m.from, m.to])) }
-    : null;
+  if (clearEv || reshuffleEv) {
+    remaps.set(n, {
+      cleared: new Set(clearEv ? clearEv.indices : []),
+      moves: new Map((fallEv ? fallEv.moves : []).map((m) => [m.from, m.to])),
+      shuffled: !!reshuffleEv,
+    });
+  }
   // The last event that paints the step's final grid.
   let lastPaint = -1;
   events.forEach((e, i) => { if (e.type === 'fall' || e.type === 'reshuffle' || e.type === 'boardStart') lastPaint = i; });
   let paintedHere = false;
   const flags = {
+    n,
     runWon,
+    hasDraft,
     reshuffleEv,
+    cancelled: false,
+    /** The DOM now shows this step's final grid. */
+    shown: () => { shownStep = Math.max(shownStep, n); },
     paint: (i) => { if (i === lastPaint) { paintedHere = true; painted(n); } },
   };
   try {
-    for (let i = 0; i < events.length; i++) await handleEvent(events[i], i, pointer, s, flags);
+    for (let i = 0; i < events.length; i++) {
+      if (gen !== runGen || flags.cancelled) break; // the run was replaced / the card was taken down
+      armWatchdog(n);
+      await handleEvent(events[i], i, pointer, s, flags);
+    }
   } finally {
     // Sync the final look with this step's state (later steps paint their own).
-    if (s && s.grid && !isTerminal(s)) {
+    if (gen === runGen && !flags.cancelled && s && s.grid && !isTerminal(s)) {
       board.render(s.grid);
       refreshHint(s);
+      flags.shown();
     }
     if (!paintedHere) painted(n);
   }
@@ -374,7 +522,7 @@ async function handleEvent(ev, i, pointer, s, flags) {
     }
 
     case 'clear': {
-      endOnboarding();
+      coachAfterFirstClear(s);
       const at = pointer || board.tileCenter(ev.at);
       if (s.mode === 'zen') {
         // Zen keeps the visuals but swaps the chord for a slow ambient pad.
@@ -383,19 +531,24 @@ async function handleEvent(ev, i, pointer, s, flags) {
         fx.sound('zenChord', ev.k);
         fx.haptic(ev.bloom ? 'bloom' : 'tap');
       } else {
+        // The pop names the charms that applied; their slots bump.
         fx.clear(ev, at.x, at.y);
+        if (Array.isArray(ev.breakdown) && ev.breakdown.length) hud.bumpSlots(ev.breakdown.map((b) => b.charmId));
       }
       await board.animateClear(ev.indices, ev.at);
       break;
     }
 
     case 'fall': {
-      // If the board was reshuffled in this same step, show the pre-shuffle
-      // grid falling first; the reshuffle event then swaps it out.
-      const grid = flags.reshuffleEv ? { ...s.grid, cells: flags.reshuffleEv.from } : s.grid;
-      board.render(grid);
-      flags.paint(i);
+      // If the board was reshuffled in this same step, show the dead grid
+      // falling into place first; the reshuffle event then swaps it out.
+      const dead = flags.reshuffleEv && Array.isArray(flags.reshuffleEv.from) ? flags.reshuffleEv.from : null;
+      board.render(dead ? { ...s.grid, cells: dead } : s.grid);
+      if (!dead) flags.shown();
+      // Input stays locked until the tiles rest, so a tap lands on the tile
+      // the player sees, not on one passing under the finger.
       await board.animateFall(ev);
+      flags.paint(i);
       break;
     }
 
@@ -419,19 +572,24 @@ async function handleEvent(ev, i, pointer, s, flags) {
       const all = s.grid.cells.map((_, k) => k);
       await board.animateClear(all, null);
       board.render(s.grid);
-      flags.paint(i);
+      flags.shown();
       hud.toast(T.hud.reshuffled, 2400);
       fx.sound('tapUi');
       await animateBoardIn(s.grid);
+      flags.paint(i);
       break;
     }
 
     case 'boardWon': {
+      endOnboarding(); // beat 3 is the card itself
       hud.flashWon();
       fx.boardWon();
       // On the final board the Full Bloom card follows at once; skip the
       // intermediate card so the player is not asked to tap through twice.
-      if (!flags.runWon) await showBoardWon(ev);
+      if (!flags.runWon) {
+        const acknowledged = await showBoardWon(ev, flags.hasDraft);
+        if (!acknowledged) flags.cancelled = true;
+      }
       break;
     }
 
@@ -446,20 +604,24 @@ async function handleEvent(ev, i, pointer, s, flags) {
     }
 
     case 'boardStart': {
-      screens.hide();
+      hideScreens();
       renderAll();
-      flags.paint(i);
+      flags.shown();
+      // Stay busy until the drop-in has landed (no move spent on falling tiles).
       await animateBoardIn();
+      flags.paint(i);
       break;
     }
 
     case 'runWon': {
+      endOnboarding();
       fx.runWon();
       endRun(true, s);
       break;
     }
 
     case 'runEnded': {
+      endOnboarding();
       fx.runEnded();
       endRun(false, s);
       break;
@@ -474,38 +636,42 @@ async function handleEvent(ev, i, pointer, s, flags) {
 // Screens
 // ---------------------------------------------------------------------------
 
-/** Board-won card; resolves when the player taps it away. */
-function showBoardWon(ev) {
+/**
+ * Board-won card (docs/FIRST_RUN_UX.md §3). Resolves true when the player
+ * presses its button, false if the card is taken down by something else
+ * (the chain then stops). The first one carries the extra explainer line.
+ */
+function showBoardWon(ev, hasDraft) {
   return new Promise((resolve) => {
-    screens.show('boardWon', {
+    showScreen('boardWon', {
       boardIndex: ev.boardIndex,
       seedsEarned: ev.seedsEarned,
       leftoverMoves: ev.leftoverMoves,
       fullBloom: ev.boardIndex >= BOARDS_PER_RUN - 1,
-      onDismiss: resolve,
+      firstTime: !profile.boardWonExplained,
+      hasDraft: !!hasDraft,
+      onNext: () => {
+        if (!profile.boardWonExplained) {
+          profile.boardWonExplained = true;
+          saveProfile();
+        }
+        resolve(true);
+      },
     });
-  });
-}
-
-/** The first draft explains itself in one sentence; it counts as seen once resolved. */
-function markDraftSeen() {
-  if (!profile.draftSeen) {
-    profile.draftSeen = true;
-    saveProfile();
-  }
+    pendingCardResolve = resolve;
+  }).finally(() => { pendingCardResolve = null; });
 }
 
 function showDraft(options) {
-  screens.show('draft', {
+  showScreen('draft', {
     options,
-    firstVisit: !profile.draftSeen,
-    onPick: (id) => { markDraftSeen(); dispatch({ type: 'pickCharm', id }); },
-    onSkip: () => { markDraftSeen(); dispatch({ type: 'skipDraft' }); },
+    onPick: (id) => dispatch({ type: 'pickCharm', id }),
+    onSkip: () => dispatch({ type: 'skipDraft' }),
   });
 }
 
 function showReplace(incoming) {
-  screens.show('replace', {
+  showScreen('replace', {
     held: state ? state.charms : [],
     incoming,
     onReplace: (outId, inId) => dispatch({ type: 'replaceCharm', outId, inId }),
@@ -518,7 +684,7 @@ function showHome() {
   board.pulse(null);
   hud.toast(null);
   const live = state && !isTerminal(state);
-  screens.show('home', {
+  showScreen('home', {
     lifetimeSeeds: profile.lifetimeSeeds,
     dailyBest: profile.dailyBest,
     today: clock.todayKey(),
@@ -538,26 +704,29 @@ function showHome() {
 }
 
 function showSettings(onBack) {
-  screens.show('settings', {
+  showScreen('settings', {
     settings,
     lifetimeSeeds: profile.lifetimeSeeds,
     unlockedPalettes: unlockedFor(profile.lifetimeSeeds).palettes,
+    hapticsSupported: haptics.supported !== false,
     onBack,
     onReset: resetEverything,
   });
 }
 
-function showCharmBook(onBack) {
-  screens.show('charmBook', {
+/** Charm Book; `scrollTo` (a charm id) brings that card into view, e.g. from a slot. */
+function showCharmBook(onBack, scrollTo = null) {
+  showScreen('charmBook', {
     unlockedCharmIds: unlockedFor(profile.lifetimeSeeds).charms,
     heldCharmIds: state && !isTerminal(state) ? state.charms : [],
+    scrollTo,
     onBack,
   });
 }
 
 /** Recap card on return: board N of 8, charms, moves, score / target. */
 function showRecap() {
-  screens.show('recap', {
+  showScreen('recap', {
     boardIndex: state.boardIndex,
     charms: state.charms,
     moves: Number.isFinite(state.moves) ? state.moves : 0,
@@ -572,14 +741,17 @@ function showRecap() {
   });
 }
 
-/** Pause sheet (zen copy in zen, generic copy otherwise). */
+/** Pause sheet (zen copy in zen, generic copy otherwise). Mid-animation it opens at the next paint. */
 function openPause() {
-  if (busy) return;
+  if (busy) {
+    afterPaint = openPause;
+    return;
+  }
   if (!state || isTerminal(state)) {
     showHome();
     return;
   }
-  screens.show('zenPause', {
+  showScreen('zenPause', {
     mode: state.mode,
     // Zen never ends, so its pause sheet is where time is made visible.
     minutesToday: state.mode === 'zen' ? clock.minutesToday(profile) : null,
@@ -597,7 +769,7 @@ function resumeRun() {
     showHome();
     return;
   }
-  screens.hide();
+  hideScreens();
   renderAll();
   maybeOnboard();
   if (state.phase === 'draft' && Array.isArray(state.draft)) showDraft(state.draft);
@@ -625,6 +797,7 @@ function seedFor(mode) {
  * next run-end card (never mid-board).
  */
 function abandonRun() {
+  cancelChain();
   if (state && !isTerminal(state) && state.mode !== 'zen' && (state.seeds | 0) > 0) {
     const before = profile.lifetimeSeeds | 0;
     profile.lifetimeSeeds = before + (state.seeds | 0);
@@ -642,8 +815,7 @@ function abandonRun() {
  * stays identical for everyone.
  */
 async function startRun(mode = 'season') {
-  if (busy) return;
-  abandonRun();
+  abandonRun(); // also cancels any chain still animating the old run
   const gentle = mode === 'season' && profile.consecutiveLosses >= 2;
   state = newRun({
     seed: seedFor(mode),
@@ -652,7 +824,7 @@ async function startRun(mode = 'season') {
     gentle,
   });
   saveRun();
-  screens.hide();
+  hideScreens();
   renderAll();
   maybeOnboard();
   await animateBoardIn();
@@ -690,12 +862,16 @@ function endRun(won, s) {
   remove(KEYS.run);
   applySettings(); // a palette unlock never changes the look, but keeps the guard honest
 
-  screens.show('runEnd', {
+  showScreen('runEnd', {
     won,
     mode: s.mode,
     seeds,
     bestGroup: s.bestGroup,
     boardsCleared: won ? BOARDS_PER_RUN : s.boardIndex,
+    // Why it ended, in one factual line: the board, its target, the score reached.
+    boardIndex: s.boardIndex,
+    target: Number.isFinite(s.target) ? s.target : null,
+    score: s.score,
     unlocks,
     nextUnlockIn: unlocks.length ? null : seedsToNextUnlock(profile.lifetimeSeeds),
     minutesToday: clock.minutesToday(profile),
@@ -707,6 +883,7 @@ function endRun(won, s) {
 
 /** Settings → Reset everything (after the confirm sheet). */
 function resetEverything() {
+  cancelChain();
   remove(KEYS.run);
   remove(KEYS.profile);
   remove(KEYS.settings);
@@ -760,13 +937,21 @@ menuBtn.addEventListener('click', () => {
   openPause();
 });
 
-// Charm slots open the Charm Book (held charms listed first), so a charm's
-// rule is always one tap away during a run (DESIGN.md: do not rely on memory).
+// Charm slots open the Charm Book scrolled to that charm, so a charm's rule
+// is always one tap away during a run (DESIGN.md: do not rely on memory).
+// Mid-animation the request waits for the next paint instead of being dropped.
 if (charmSlots) {
   charmSlots.addEventListener('click', (e) => {
-    if (!e.target.closest('.charm-slot') || busy || !state || isTerminal(state)) return;
+    const slot = e.target.closest('.charm-slot');
+    if (!slot || !state || isTerminal(state)) return;
+    const id = slot.dataset.charm || null;
+    const open = () => showCharmBook(resumeRun, id);
     fx.tapUi();
-    showCharmBook(resumeRun);
+    if (busy) {
+      afterPaint = open;
+      return;
+    }
+    open();
   });
 }
 
@@ -809,5 +994,7 @@ if (TEST_MODE) {
     get busy() { return busy; },
     step: (action) => dispatch(action),
     start: (mode) => startRun(mode),
+    /** Resolves once every queued animation chain has finished. */
+    idle: () => queue,
   };
 }

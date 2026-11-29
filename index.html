@@ -26,16 +26,17 @@
     App shell. src/main.js (the controller) fills the HUD, mounts the board
     into #board, overlay screens into #screens and particles into #fx.
     Element ids used by src/ui/board.js → mountHud(): #status, #board-label,
-    #moves-label, #target-fill, #target-bar, #score-label, #charms, #toast.
+    #moves-label, #target-caption, #target-fill, #target-bar, #score-label, #charms, #toast.
   -->
   <div id="app">
     <!-- Top status bar -->
     <header id="status" aria-live="polite">
       <div class="status-row">
         <strong id="board-label">Board 1 of 8</strong>
-        <span id="moves-label" class="moves">10 moves</span>
+        <span id="moves-label" class="moves">10 moves left</span>
       </div>
       <div class="target">
+        <span id="target-caption" class="target-caption">Target</span>
         <div id="target-bar" class="target-bar" role="progressbar" aria-label="Progress to target"
              aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
           <div id="target-fill" class="target-fill"></div>

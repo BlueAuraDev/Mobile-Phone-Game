@@ -12,8 +12,9 @@
  *     first sound plays the instant the player taps.
  *   - The AudioContext is created lazily on the first *sound call*, which in
  *     the game always happens inside a user gesture (pointerdown / click).
- *     Autoplay policy: if the context is `suspended` we call resume() on
- *     every sound until it is running.
+ *     Autoplay policy: if the context is not `running` (suspended, or iOS's
+ *     `interrupted` after a call / app switch) we call resume() on every
+ *     sound until it is, and again when the tab becomes visible.
  *   - Pitch rises with group size: clear(k) walks up a major pentatonic
  *     scale (never dissonant, whatever k is). Bloom is a quick arpeggio on
  *     the same scale. Invalid taps get a soft low tick, not a buzzer.
@@ -91,9 +92,11 @@ export function makeAudio(opts = {}) {
         return null;
       }
     }
-    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
-      // Fire-and-forget: the current sound may be lost if the gesture has
-      // already ended, but the next one will play.
+    // Anything but 'running' gets a resume(): 'suspended' (autoplay policy)
+    // and WebKit's non-standard 'interrupted' (a call, Siri, screen lock or
+    // app switch took the audio session). Fire-and-forget: the current sound
+    // may be lost if the gesture has already ended, but the next one plays.
+    if (ctx.state !== 'running' && ctx.state !== 'closed' && typeof ctx.resume === 'function') {
       try {
         const p = ctx.resume();
         if (p && typeof p.catch === 'function') p.catch(() => {});
@@ -150,6 +153,18 @@ export function makeAudio(opts = {}) {
   function pluck(freq, at = 0, gain = 0.22, dur = 0.16) {
     tone({ freq, at, dur, gain, type: 'triangle' });
     tone({ freq: freq * 2, at, dur: dur * 0.7, gain: gain * 0.35, type: 'sine' });
+  }
+
+  // Coming back to the tab after an interruption: nudge the context awake
+  // so the first tap after returning is not silent. Errors swallowed.
+  try {
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && ctx && enabled) ready();
+      });
+    }
+  } catch {
+    /* ignore */
   }
 
   const api = {

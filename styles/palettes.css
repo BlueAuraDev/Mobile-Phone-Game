@@ -29,6 +29,9 @@
  *   --glyph               glyph colour drawn on top of a kind colour (≥ 3:1 on
  *                         every kind, so the shape cue survives any palette)
  *   --locked              greyed-out swatch for locked palettes
+ *   --bg-rgb / --accent-rgb   "r, g, b" triplets of --bg / --accent, for the
+ *                         rgba() fallbacks that stand in for color-mix() on
+ *                         iOS < 16.2 and Chrome < 111 (screens.css)
  */
 
 /* ---------- Meadow (default, dark) --------------------------------- */
@@ -46,6 +49,7 @@ html[data-palette="meadow"] {
 
   --bg: #0e1116;
   --surface: #171c23;
+  --bg-rgb: 14, 17, 22;
   --surface-2: #212833;
   --text: #eef2f6;
   --text-dim: #9aa5b3;
@@ -54,6 +58,7 @@ html[data-palette="meadow"] {
   --accent: #f3c04e;
   --accent-ink: #1a1405;
   --accent-text: var(--accent);
+  --accent-rgb: 243, 192, 78;
   --uncommon-text: var(--kind-1);
   --danger-text: var(--kind-0);
   --glyph: rgba(0, 0, 0, 0.55);
@@ -67,6 +72,7 @@ html[data-palette="meadow"] {
   html[data-palette="meadow"] {
     color-scheme: light;
     --bg: #f4f1ea;
+    --bg-rgb: 244, 241, 234;
     --surface: #ffffff;
     --surface-2: #ebe6da;
     --text: #1d2229;
@@ -74,6 +80,7 @@ html[data-palette="meadow"] {
     --line: rgba(0, 0, 0, 0.08);
     --accent: #d9a126;
     --accent-ink: #1a1405;
+    --accent-rgb: 217, 161, 38;
     /* Text-safe variants: gold/blue/red read at ≥ 4.5:1 on the light surfaces. */
     --accent-text: #7a5300;
     --uncommon-text: #1f4fae;
@@ -103,6 +110,7 @@ html[data-palette="dusk"] {
 
   --bg: #1a1218;
   --surface: #251a22;
+  --bg-rgb: 26, 18, 24;
   --surface-2: #33242f;
   --text: #f7ecef;
   --text-dim: #b39aa8;
@@ -110,6 +118,7 @@ html[data-palette="dusk"] {
 
   --accent: #ff9f6e;
   --accent-ink: #2a1208;
+  --accent-rgb: 255, 159, 110;
   --accent-text: var(--accent);
   --uncommon-text: var(--kind-1);
   --danger-text: var(--kind-0);
@@ -131,6 +140,7 @@ html[data-palette="tidepool"] {
 
   --bg: #08141b;
   --surface: #0f1f29;
+  --bg-rgb: 8, 20, 27;
   --surface-2: #163040;
   --text: #e6f6fb;
   --text-dim: #8fb1bf;
@@ -138,6 +148,7 @@ html[data-palette="tidepool"] {
 
   --accent: #ffd36b;
   --accent-ink: #1a1405;
+  --accent-rgb: 255, 211, 107;
   --accent-text: var(--accent);
   --uncommon-text: var(--kind-1);
   --danger-text: var(--kind-0);
@@ -161,6 +172,7 @@ html[data-palette="night-garden"] {
 
   --bg: #07070f;
   --surface: #10101c;
+  --bg-rgb: 7, 7, 15;
   --surface-2: #1a1a2c;
   --text: #f0eefc;
   --text-dim: #9b98b8;
@@ -168,6 +180,7 @@ html[data-palette="night-garden"] {
 
   --accent: #c9b6ff;
   --accent-ink: #15102a;
+  --accent-rgb: 201, 182, 255;
   --accent-text: var(--accent);
   --uncommon-text: var(--kind-1);
   --danger-text: var(--kind-0);
