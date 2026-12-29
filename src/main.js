@@ -24,6 +24,7 @@ import { makeAudio } from './platform/audio.js';
 import { makeHaptics } from './platform/haptics.js';
 import { mountBoardView } from './ui/boardView.js';
 import { THEMES, themeById } from './ui/themes.js';
+import { BUILD } from './version.js';
 
 const TEST = location.search.includes('test');
 const audio = makeAudio();
@@ -440,6 +441,7 @@ function openSettings() {
     <div class="theme-pick">
       ${Object.values(THEMES).map((t) => `<button type="button" data-theme-pick="${t.id}" class="${settings.theme === t.id ? 'on' : ''}">${t.name}</button>`).join('')}
     </div>
+    <p class="fine" data-testid="build-version">Version ${BUILD}</p>
     <div class="row" style="margin-top:12px"><button class="btn primary" data-testid="btn-close" id="ov-ok">Close</button></div>`);
   const bind = (id, key) => {
     document.getElementById(id).onclick = () => {
@@ -531,7 +533,31 @@ function bind() {
   });
 }
 
-function boot() {
+async function healStaleBuild() {
+  try {
+    const res = await fetch('version.json', { cache: 'no-store' });
+    if (!res.ok) return false;
+    const data = await res.json();
+    if (!data || !data.version || data.version === BUILD) return false;
+    if (sessionStorage.getItem('bloom-healed') === data.version) return false;
+    sessionStorage.setItem('bloom-healed', data.version);
+    if (navigator.serviceWorker) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((reg) => reg.unregister()));
+    }
+    if (window.caches) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((key) => caches.delete(key)));
+    }
+    location.reload();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function boot() {
+  if (await healStaleBuild()) return;
   applySettings();
   bind();
   progress = refillLives(progress, Date.now());

@@ -15,7 +15,7 @@ export const WORLDS = [
 
 /** Hand-set campaign. `seed` fixes the opening board. Goals are counts, not a score a few taps can beat. */
 export const LEVELS = [
-  lv(1, 1, 'First Light', 'meadow-1b', 32, 4, 6, 12, [{ type: 'collect', kind: 0, count: 32 }], {
+  lv(1, 1, 'First Light', 'meadow-1b', 36, 4, 6, 12, [{ type: 'collect', kind: 0, count: 28 }], {
     intro: 'Tap a group of two or more matching flowers.',
     layout: [
       [0, 1, 2, 3, 0, 1],
@@ -27,31 +27,31 @@ export const LEVELS = [
       [2, 1, 0, 3, 2, 0],
     ],
   }),
-  lv(2, 1, 'Open Beds', 'meadow-2b', 30, 4, 5, 10, [{ type: 'collect', kind: 1, count: 34 }]),
-  lv(3, 1, 'Wide Blooms', 'meadow-3b', 30, 4, 5, 10, [{ type: 'collect', kind: 2, count: 34 }], {
+  lv(2, 1, 'Open Beds', 'meadow-2b', 34, 4, 5, 10, [{ type: 'collect', kind: 1, count: 28 }]),
+  lv(3, 1, 'Wide Blooms', 'meadow-3b', 34, 4, 5, 10, [{ type: 'collect', kind: 2, count: 28 }], {
     intro: 'Bigger groups collect more flowers at once.',
   }),
-  lv(4, 1, 'Clover Count', 'meadow-4b', 34, 5, 5, 10, [{ type: 'collect', kind: 4, count: 22 }], {
+  lv(4, 1, 'Clover Count', 'meadow-4b', 36, 5, 5, 10, [{ type: 'collect', kind: 4, count: 18 }], {
     intro: 'Collect the clover named in the goal.',
   }),
-  lv(5, 1, 'Weed Patch', 'meadow-5b', 32, 4, 5, 10, [
-    { type: 'collect', kind: 0, count: 28 },
+  lv(5, 1, 'Weed Patch', 'meadow-5b', 36, 4, 5, 10, [
+    { type: 'collect', kind: 0, count: 22 },
     { type: 'weed', count: 8 },
   ], {
     intro: 'Weeds leave when you clear flowers beside them.',
     weeds: [[1, 1], [1, 4], [3, 0], [3, 2], [3, 5], [5, 1], [5, 3], [6, 4]],
   }),
-  lv(6, 1, 'Beside the Weeds', 'meadow-6b', 32, 5, 5, 10, [
-    { type: 'collect', kind: 2, count: 20 },
+  lv(6, 1, 'Beside the Weeds', 'meadow-6b', 36, 5, 5, 10, [
+    { type: 'collect', kind: 2, count: 14 },
     { type: 'weed', count: 6 },
   ], { weeds: [[1, 2], [2, 4], [3, 1], [4, 3], [5, 0], [5, 5]] }),
-  lv(7, 1, 'Poppy Path', 'meadow-7b', 30, 4, 5, 10, [{ type: 'collect', kind: 0, count: 34 }]),
-  lv(8, 1, 'Tight Soil', 'meadow-8b', 28, 5, 4, 8, [
-    { type: 'collect', kind: 3, count: 18 },
-    { type: 'collect', kind: 1, count: 16 },
+  lv(7, 1, 'Poppy Path', 'meadow-7b', 34, 4, 5, 10, [{ type: 'collect', kind: 0, count: 28 }]),
+  lv(8, 1, 'Tight Soil', 'meadow-8b', 32, 5, 4, 8, [
+    { type: 'collect', kind: 3, count: 16 },
+    { type: 'collect', kind: 1, count: 14 },
   ]),
-  lv(9, 1, 'Meadow Gate', 'meadow-9b', 36, 5, 4, 9, [
-    { type: 'collect', kind: 2, count: 24 },
+  lv(9, 1, 'Meadow Gate', 'meadow-9b', 40, 5, 4, 9, [
+    { type: 'collect', kind: 2, count: 18 },
     { type: 'weed', count: 8 },
   ], { weeds: [[1, 0], [1, 3], [2, 5], [3, 2], [4, 4], [5, 1], [6, 0], [6, 3]] }),
 

@@ -41,6 +41,11 @@ jobs:
           # when its bytes change).
           sed -i "s/const CACHE_VERSION = '[^']*'/const CACHE_VERSION = '${GITHUB_SHA::8}'/" public/sw.js
           grep -q "CACHE_VERSION = '${GITHUB_SHA::8}'" public/sw.js
+          sed -i "s/export const BUILD = '[^']*'/export const BUILD = '${GITHUB_SHA::8}'/" src/version.js
+          sed -i "s/data-build=\"[^\"]*\"/data-build=\"${GITHUB_SHA::8}\"/" index.html
+          printf '{\n  "version": "%s"\n}\n' "${GITHUB_SHA::8}" > version.json
+          grep -q "BUILD = '${GITHUB_SHA::8}'" src/version.js
+          grep -q "\"version\": \"${GITHUB_SHA::8}\"" version.json
           # Service worker must sit at the site root to get root scope on Pages.
           cp public/sw.js sw.js
           # Opt out of Jekyll so folders/files starting with "_" are served as-is.

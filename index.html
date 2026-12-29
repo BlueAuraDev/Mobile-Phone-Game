@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="midnight">
+<html lang="en" data-theme="midnight" data-build="dev">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -69,6 +69,32 @@
 
   <div id="overlay" hidden></div>
   <div id="fx" aria-hidden="true"></div>
+  <script>
+    // Runs before the game modules. If this page is an old cached build,
+    // drop every service worker and cache, then reload once.
+    (function () {
+      var running = document.documentElement.getAttribute('data-build') || 'dev';
+      fetch('version.json', { cache: 'no-store' }).then(function (res) {
+        return res.ok ? res.json() : null;
+      }).then(function (data) {
+        if (!data || !data.version || data.version === running) return;
+        if (sessionStorage.getItem('bloom-healed') === data.version) return;
+        sessionStorage.setItem('bloom-healed', data.version);
+        var jobs = [];
+        if (navigator.serviceWorker) {
+          jobs.push(navigator.serviceWorker.getRegistrations().then(function (regs) {
+            return Promise.all(regs.map(function (reg) { return reg.unregister(); }));
+          }));
+        }
+        if (window.caches) {
+          jobs.push(caches.keys().then(function (keys) {
+            return Promise.all(keys.map(function (key) { return caches.delete(key); }));
+          }));
+        }
+        return Promise.all(jobs).then(function () { location.reload(); });
+      }).catch(function () {});
+    })();
+  </script>
   <script type="module" src="src/main.js"></script>
 </body>
 </html>
