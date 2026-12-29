@@ -10,7 +10,7 @@ import { themeById } from './themes.js';
 export function mountBoardView(canvas) {
   const ctx = canvas.getContext('2d');
   let board = null;
-  let theme = themeById('cottage');
+  let theme = themeById('midnight');
   let reduce = false;
   let cursor = null;
   let pulse = null;
@@ -21,6 +21,7 @@ export function mountBoardView(canvas) {
   let cssW = 360;
   let cssH = 420;
   let clock = 0;
+  let glows = [];
 
   function resize() {
     const rect = canvas.getBoundingClientRect();
@@ -78,26 +79,41 @@ export function mountBoardView(canvas) {
     ctx.save();
     ctx.translate(x, y + bob);
     ctx.rotate(sway);
-    ctx.fillStyle = 'rgba(40, 24, 16, 0.12)';
+    ctx.fillStyle = theme.gloss ? 'rgba(0, 0, 0, 0.35)' : 'rgba(40, 24, 16, 0.12)';
     ctx.beginPath();
-    ctx.ellipse(0, s * 0.72, s * 0.55, s * 0.16, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, s * 0.78, s * 0.58, s * 0.18, 0, 0, Math.PI * 2);
     ctx.fill();
+    if (theme.gloss) {
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 10;
+    }
     for (let p = 0; p < 6; p++) {
       const a = (Math.PI * 2 * p) / 6 - Math.PI / 2;
+      const px = Math.cos(a) * s * 0.52;
+      const py = Math.sin(a) * s * 0.52;
       ctx.beginPath();
-      ctx.fillStyle = color;
-      ctx.ellipse(Math.cos(a) * s * 0.52, Math.sin(a) * s * 0.52, s * 0.38, s * 0.26, a, 0, Math.PI * 2);
+      if (theme.gloss) {
+        const g = ctx.createRadialGradient(px - s * 0.08, py - s * 0.1, s * 0.04, px, py, s * 0.42);
+        g.addColorStop(0, '#ffffff');
+        g.addColorStop(0.28, color);
+        g.addColorStop(1, shade(color, -28));
+        ctx.fillStyle = g;
+      } else {
+        ctx.fillStyle = color;
+      }
+      ctx.ellipse(px, py, s * 0.38, s * 0.26, a, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.shadowBlur = 0;
     ctx.beginPath();
-    ctx.fillStyle = theme.glow;
+    ctx.fillStyle = theme.gloss ? '#f7fbff' : theme.glow;
     ctx.arc(0, 0, s * 0.30, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.fillStyle = 'rgba(255,255,255,0.7)';
     ctx.beginPath();
-    ctx.ellipse(-s * 0.12, -s * 0.16, s * 0.12, s * 0.07, -0.6, 0, Math.PI * 2);
+    ctx.ellipse(-s * 0.12, -s * 0.16, s * 0.14, s * 0.08, -0.6, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = theme.ink;
+    ctx.fillStyle = theme.gloss ? '#102038' : theme.ink;
     ctx.font = `700 ${Math.round(tile * 0.26)}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -138,6 +154,18 @@ export function mountBoardView(canvas) {
           ctx.strokeStyle = pulse === i ? theme.glow : theme.ink;
           ctx.lineWidth = 2;
           ctx.stroke();
+        }
+        const glow = glows.find((g) => g.i === i);
+        if (glow) {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, 1 - glow.t);
+          ctx.strokeStyle = theme.glow;
+          ctx.shadowColor = theme.glow;
+          ctx.shadowBlur = 16;
+          ctx.lineWidth = 3;
+          roundRect(ctx, x - 2, y - 2, tile + 4, tile + 4, 14);
+          ctx.stroke();
+          ctx.restore();
         }
       }
 
@@ -183,7 +211,7 @@ export function mountBoardView(canvas) {
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(sway);
-    ctx.strokeStyle = theme.id === 'jewel' ? '#8fbf6a' : '#5f8f45';
+    ctx.strokeStyle = theme.id === 'jewel' || theme.id === 'midnight' ? '#8fbf6a' : '#5f8f45';
     ctx.lineWidth = 3;
     ctx.lineCap = 'round';
     for (let i = -1; i <= 1; i++) {
@@ -222,6 +250,8 @@ export function mountBoardView(canvas) {
     if (shake > 0) shake = Math.max(0, shake - dt * 28);
     for (const a of anim) a.t = Math.min(1, a.t + dt / a.dur);
     anim = anim.filter((a) => a.t < 1);
+    for (const g of glows) g.t = Math.min(1, g.t + dt / 0.38);
+    glows = glows.filter((g) => g.t < 1);
     for (const p of particles) {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
@@ -248,6 +278,10 @@ export function mountBoardView(canvas) {
     setPulse(i) { pulse = i; },
     hit,
     cellCenter,
+    glow(indices) {
+      if (reduce) return;
+      for (const i of indices) glows.push({ i, t: 0 });
+    },
     pop(indices) {
       if (reduce) return;
       for (const i of indices) anim.push({ kind: 'pop', i, t: 0, dur: 0.22 });
@@ -283,6 +317,15 @@ export function mountBoardView(canvas) {
       window.removeEventListener('resize', resize);
     },
   };
+}
+
+function shade(hex, amt) {
+  const n = hex.replace('#', '');
+  const num = parseInt(n, 16);
+  const r = Math.max(0, Math.min(255, (num >> 16) + amt));
+  const g = Math.max(0, Math.min(255, ((num >> 8) & 255) + amt));
+  const b = Math.max(0, Math.min(255, (num & 255) + amt));
+  return `rgb(${r},${g},${b})`;
 }
 
 function settle(t) {

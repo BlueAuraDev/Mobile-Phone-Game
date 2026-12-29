@@ -1,8 +1,30 @@
-/* Bloom Run — three art directions. Default is Sunny Cottage. */
+/* Bloom Run — Midnight Candy is the default. Cottage, Watercolour, and Jewel Night stay available. */
 
 *, *::before, *::after { box-sizing: border-box; }
 
-:root, html[data-theme="cottage"] {
+:root, html[data-theme="midnight"] {
+  --bg: #0b1228;
+  --bg-2: #121a36;
+  --ink: #f7fbff;
+  --muted: #c5d0e6;
+  --card: #16203c;
+  --card-ink: #f7fbff;
+  --accent: #3dffa8;
+  --accent-2: #7dffe0;
+  --btn: #1a2748;
+  --btn-ink: #f7fbff;
+  --line: rgba(125, 255, 224, 0.22);
+  --board: #121a33;
+  --shadow: 0 14px 32px rgba(2, 6, 18, 0.45);
+  --font: "Trebuchet MS", "Segoe UI", sans-serif;
+  --display: "Trebuchet MS", "Segoe UI", sans-serif;
+  --path: #1c2c52;
+  --path-edge: #3dffa8;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+html[data-theme="cottage"] {
   --bg: #fff4dc;
   --bg-2: #ffe3b0;
   --ink: #3d2a22;
@@ -71,7 +93,7 @@ html, body {
   font-family: var(--font);
   touch-action: manipulation;
   background:
-    radial-gradient(900px 420px at 50% -8%, rgba(255,255,255,0.55), transparent 62%),
+    radial-gradient(640px 320px at 50% -8%, rgba(61, 255, 168, 0.08), transparent 58%),
     linear-gradient(180deg, var(--bg-2), var(--bg));
 }
 
@@ -80,6 +102,23 @@ html[data-theme="jewel"], html[data-theme="jewel"] body {
     radial-gradient(700px 360px at 50% -10%, rgba(228, 193, 106, 0.18), transparent 60%),
     linear-gradient(180deg, var(--bg-2), var(--bg));
 }
+
+html[data-theme="midnight"], html[data-theme="midnight"] body {
+  background:
+    radial-gradient(640px 320px at 50% -8%, rgba(61, 255, 168, 0.08), transparent 58%),
+    linear-gradient(180deg, #121a36, #0b1228);
+}
+
+html[data-theme="midnight"] .btn.primary,
+html[data-theme="midnight"] .pin .disc {
+  color: #06281c;
+}
+html[data-theme="midnight"] .pin .disc { border-color: #d8fff2; }
+html[data-theme="midnight"] .pin.locked .disc { background: #243154; color: #c5d0e6; border-color: #3a4d78; }
+html[data-theme="midnight"] .goal.done { background: rgba(61, 255, 168, 0.16); color: #d8fff2; }
+html[data-theme="midnight"] #overlay { background: rgba(4, 8, 20, 0.58); }
+html[data-theme="midnight"] .stars { color: #3dffa8; text-shadow: 0 0 16px rgba(61, 255, 168, 0.45); }
+html[data-theme="midnight"] .pop { color: #f7fbff; text-shadow: 0 0 10px rgba(61, 255, 168, 0.8); }
 
 body { min-height: 100dvh; }
 

@@ -78,9 +78,20 @@ What carries over to Bloom Run:
 - Motion is short: sway at rest, a pop on the match, petals, then a cascade that settles.
 - Type is rounded or storybook, large, and sparse.
 
-## Three art directions
+## Midnight Candy, the chosen default
 
-Nikki can switch these in Settings. Direction 1, Sunny Cottage, is the default until she picks.
+Nikki chose a direction close to Jewel Night, then wrote her own brief. **Midnight Candy** is the default. Sunny Cottage, Watercolour, and Jewel Night stay in Settings.
+
+- Background: calm midnight blue `#0b1228`, so the pieces do the visual work.
+- Type and scores: soft white `#f7fbff`.
+- Buttons and rewards: electric mint `#3dffa8`.
+- Pieces: candy-glossy blossoms with a soft highlight, a darker lower edge, and a short shadow. Each kind keeps its glyph: ● ▲ ■ ◆ ✚.
+- A match gets a brief mint glow, then the pop and cascade.
+- The feel is retro arcade plus a modern candy shop: cheerful, polished, and calm enough for a long session.
+
+## Three earlier art directions
+
+These remain switchable in Settings.
 
 | Direction | Palette | Type | Board | Map |
 |---|---|---|---|---|
@@ -88,4 +99,4 @@ Nikki can switch these in Settings. Direction 1, Sunny Cottage, is the default u
 | Watercolour | Paper `#f7f1ea`, blush `#e7a0b5`, powder `#9bb7d4`, sage wash `#d5e4d4` | Light serif titles | Soft paper board, washed petals, faint pigment blooms | Pale path with watercolour beds |
 | Jewel Night | Plum `#2a1844`, indigo `#1b1433`, gold `#e4c16a`, ruby and sapphire blooms | Georgia titles, gold chrome | Dark jewel tray so lit flowers glow | Lantern path through a night garden |
 
-None of these uses the earlier dark green field.
+None of these, and not Midnight Candy, uses the earlier dark green field.

@@ -1,6 +1,17 @@
-/** Three art directions Nikki can switch between. Cottage is the default. */
+/** Art directions. Midnight Candy is the default; the other three stay in Settings. */
 
 export const THEMES = {
+  midnight: {
+    id: 'midnight',
+    name: 'Midnight Candy',
+    flowers: ['#ff4d6d', '#3d8bff', '#ffd23f', '#c56bff', '#2ee6a6'],
+    board: '#121a33',
+    tile: '#1a2444',
+    tileEdge: '#2c3b66',
+    ink: '#f7fbff',
+    glow: '#7dffe0',
+    gloss: true,
+  },
   cottage: {
     id: 'cottage',
     name: 'Sunny Cottage',
@@ -34,5 +45,5 @@ export const THEMES = {
 };
 
 export function themeById(id) {
-  return THEMES[id] || THEMES.cottage;
+  return THEMES[id] || THEMES.midnight;
 }

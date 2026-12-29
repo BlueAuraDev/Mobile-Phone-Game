@@ -30,7 +30,7 @@ const audio = makeAudio();
 const haptics = makeHaptics();
 
 const settings = Object.assign(
-  { sound: true, vibration: true, reduceMotion: false, theme: 'cottage' },
+  { sound: true, vibration: true, reduceMotion: false, theme: 'midnight' },
   load(KEYS.settings, {}),
 );
 let progress = repairProgress(load(KEYS.profile, defaultProgress()));
@@ -74,7 +74,8 @@ function applySettings() {
   settings.theme = theme;
   document.documentElement.dataset.theme = theme;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', theme === 'jewel' ? '#1b1433' : theme === 'wash' ? '#f7f1ea' : '#fff4dc');
+  const themeColor = { midnight: '#0b1228', jewel: '#1b1433', wash: '#f7f1ea', cottage: '#fff4dc' };
+  if (meta) meta.setAttribute('content', themeColor[theme] || '#0b1228');
   view.setTheme(theme);
 }
 
@@ -278,8 +279,10 @@ async function onTap(index) {
     return;
   }
   if (clear) {
-    if (clear.group) view.pop(clear.group);
-    else view.pop([index]);
+    if (clear.group) {
+      view.glow(clear.group);
+      view.pop(clear.group);
+    } else view.pop([index]);
     view.burst(index, clear.kind || 0);
     if (clear.bloom) {
       audio.bloom();
