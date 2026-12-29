@@ -3,7 +3,7 @@
  * Engine modules stay pure; this file talks to the DOM, audio, and storage.
  */
 
-import { LEVELS, WORLDS, levelById, dailyLevel, endlessLevel, FLOWER_NAMES, FLOWER_GLYPHS } from './engine/levels.js';
+import { LEVELS, WORLDS, levelById, dailyLevel, endlessLevel, FLOWER_PLAIN, FLOWER_GLYPHS, goalSentence } from './engine/levels.js';
 import { startLevel, step, hintIndex } from './engine/game.js';
 import {
   defaultProgress,
@@ -50,6 +50,8 @@ let level = null;
 let busy = false;
 let cursor = 0;
 let pendingWin = null;
+let idleTimer = 0;
+let tutorialStep = 0;
 
 function today() {
   const d = new Date();
@@ -163,14 +165,17 @@ function starGlyph(n) {
 }
 
 function goalSummary(lvl) {
-  return lvl.goals.map((g) => {
-    if (g.type === 'score') return `Score ${g.target}`;
-    if (g.type === 'collect') return `${g.count} ${FLOWER_NAMES[g.kind]}`;
-    if (g.type === 'weed') return `${g.count} weeds`;
-    if (g.type === 'stone') return `${g.count} stones`;
-    if (g.type === 'frost') return `${g.count} frost`;
-    return '';
-  }).join(' · ');
+  return goalSentence(lvl).replace(/^Goal: /, '').replace(/ in \d+ moves\.$/, '');
+}
+
+function armIdleHint() {
+  clearTimeout(idleTimer);
+  if (!run || run.phase !== 'play' || screen !== 'play') return;
+  idleTimer = setTimeout(() => {
+    if (!run || run.phase !== 'play' || busy) return;
+    const i = hintIndex(run);
+    if (i != null) view.setPulse(i);
+  }, 4000);
 }
 
 function openLevel(id) {
@@ -185,10 +190,9 @@ function openLevel(id) {
     document.getElementById('ov-ok').onclick = () => { hideOverlay(); renderMap(); };
     return;
   }
-  card(`<h2>${lvl.name}</h2>
-    <p>Level ${lvl.id} · ${lvl.moves} moves</p>
-    <p>${goalSummary(lvl)}</p>
-    <p>Stars: finish, then leave ${lvl.star2} or ${lvl.star3} moves.</p>
+  card(`<h2 data-testid="level-intro">${lvl.name}</h2>
+    <p class="goal-line" data-testid="goal-sentence">${goalSentence(lvl)}</p>
+    <p>Stars: finish the goal. Leave ${lvl.star2} moves for 2 stars, or ${lvl.star3} for 3.</p>
     ${lvl.intro ? `<p>${lvl.intro}</p>` : ''}
     <div class="row">
       <button class="btn" id="ov-back">Path</button>
@@ -208,20 +212,25 @@ function begin(lvl) {
   show('play');
   paintPlay();
   audio.whoosh();
+  tutorialStep = 0;
   if (lvl.id === 1 && !progress.tutorialDone) {
-    setCoach('Tap a group of two or more matching flowers.');
+    tutorialStep = 1;
+    setCoach('Tap the glowing group of matching flowers.');
     view.setPulse(hintIndex(run));
   } else if (lvl.intro && !progress.seenIntro[lvl.id]) {
     setCoach(lvl.intro);
   } else {
     setCoach('');
   }
+  armIdleHint();
 }
 
 function setCoach(text) {
   const el = document.getElementById('coach');
   el.hidden = !text;
   el.textContent = text || '';
+  if (text) el.setAttribute('data-testid', 'tutorial');
+  else el.removeAttribute('data-testid');
 }
 
 function paintPlay() {
@@ -234,9 +243,12 @@ function paintPlay() {
     const have = g.type === 'score' ? run.score : g.type === 'endless' ? run.score : (g.have || 0);
     const need = g.type === 'score' ? g.target : g.type === 'endless' ? '∞' : g.count;
     const done = g.type !== 'endless' && have >= need;
-    const label = g.type === 'collect' ? `${FLOWER_GLYPHS[g.kind]} ${have}/${need}`
+    const label = g.type === 'collect' ? `${FLOWER_GLYPHS[g.kind]} ${FLOWER_PLAIN[g.kind]} ${have}/${need}`
       : g.type === 'score' ? `Score ${have}/${need}`
       : g.type === 'endless' ? `Score ${have}`
+      : g.type === 'weed' ? `Weeds ${have}/${need}`
+      : g.type === 'stone' ? `Stones ${have}/${need}`
+      : g.type === 'frost' ? `Frost ${have}/${need}`
       : `${g.type} ${have}/${need}`;
     return `<span class="goal ${done ? 'done' : ''}">${label}</span>`;
   }).join('');
@@ -294,14 +306,13 @@ async function onTap(index) {
     }
     if (clear.weeds || clear.stones || clear.frost) audio.chip();
     scorePop(index, '+' + (clear.points || 0));
-    if (level.id === 1 && !progress.tutorialDone) {
-      setCoach('Fill every goal before the moves run out.');
-      view.setPulse(null);
-      progress.tutorialDone = true;
-    } else {
+    view.setPulse(null);
+    if (level.id === 1 && !progress.tutorialDone) advanceTutorial();
+    else {
       setCoach('');
       progress.seenIntro[level.id] = true;
     }
+    armIdleHint();
   }
   paintPlay();
   persist();
@@ -314,6 +325,21 @@ async function onTap(index) {
   paintPlay();
   handleEnd(result.events);
   void before;
+}
+
+function advanceTutorial() {
+  tutorialStep += 1;
+  const lines = {
+    2: 'Good. The goal at the top counts the flowers you collect.',
+    3: 'Moves left are beside the level name. The bed ends if they run out.',
+    4: 'Stars: finish the goal. Spare moves earn 2 or 3 stars.',
+    5: 'Boosters: Can adds 3 moves. Shears clears one tile. Breeze reshuffles.',
+  };
+  if (lines[tutorialStep]) setCoach(lines[tutorialStep]);
+  else {
+    setCoach('');
+    progress.tutorialDone = true;
+  }
 }
 
 function handleEnd(events) {
@@ -341,19 +367,19 @@ function finishWin(stars) {
   run = null;
   persist();
   const unlockLine = gained.length ? `<p>Unlocked: ${gained.map((u) => u.name).join(', ')}</p>` : '';
-  card(`<h2 data-testid="screen-win">Bed cleared</h2>
+  card(`<h2 data-testid="screen-win">Level clear</h2>
     <div class="stars" data-testid="star-row">${starGlyph(stars)}</div>
-    <p>${stars} star${stars === 1 ? '' : 's'} · score ${document.getElementById('play-score').textContent}</p>
+    <p>${stars} star${stars === 1 ? '' : 's'}. ${goalSentence(level)}</p>
     ${unlockLine}
     <div class="row">
       <button class="btn" id="ov-map">Path</button>
-      <button class="btn primary" data-testid="btn-next" id="ov-next">${typeof level.id === 'number' && level.id < 36 ? 'Next' : 'Done'}</button>
+      <button class="btn primary" data-testid="btn-next" id="ov-next">${typeof level.id === 'number' && level.id < 36 ? 'Next level' : 'Done'}</button>
     </div>`);
   stars && setTimeout(() => audio.star(stars), 180);
   document.getElementById('ov-map').onclick = () => { hideOverlay(); renderMap(); };
   document.getElementById('ov-next').onclick = () => {
     hideOverlay();
-    if (typeof level.id === 'number' && level.id < 36) openLevel(level.id + 1);
+    if (typeof level.id === 'number' && level.id < 36 && canPlayLevel(progress, level.id + 1)) begin(levelById(level.id + 1));
     else renderMap();
   };
 }
@@ -363,8 +389,8 @@ function finishLoss() {
   if (level.id !== 'daily' && level.id !== 'endless') progress = spendLife(progress, Date.now());
   run = null;
   persist();
-  card(`<h2>The bed needs another try</h2>
-    <p>Your stars and unlocks stay. ${level.id === 'daily' || level.id === 'endless' ? '' : petalText()}</p>
+  card(`<h2>Out of moves</h2>
+    <p>${goalSentence(level)} Your stars stay. ${level.id === 'daily' || level.id === 'endless' ? '' : petalText()}</p>
     <div class="row">
       <button class="btn" id="ov-map">Path</button>
       <button class="btn primary" id="ov-retry">Try again</button>
@@ -374,6 +400,7 @@ function finishLoss() {
     hideOverlay();
     if (level.id === 'daily') begin(dailyLevel(today()));
     else if (level.id === 'endless') begin(endlessLevel(Date.now()));
+    else if (progress.lives > 0) begin(level);
     else openLevel(level.id);
   };
 }
@@ -518,8 +545,29 @@ function boot() {
     renderHome();
   }
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch(() => {
-      navigator.serviceWorker.register('public/sw.js').catch(() => {});
+    let refreshing = false;
+    let hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController) {
+        hadController = true;
+        return;
+      }
+      if (refreshing) return;
+      refreshing = true;
+      location.reload();
+    });
+    const watch = (reg) => {
+      reg.addEventListener('updatefound', () => {
+        const worker = reg.installing;
+        if (!worker) return;
+        worker.addEventListener('statechange', () => {
+          if (worker.state === 'installed' && navigator.serviceWorker.controller) worker.postMessage({ type: 'SKIP_WAITING' });
+        });
+      });
+      reg.update().catch(() => {});
+    };
+    navigator.serviceWorker.register('sw.js').then(watch).catch(() => {
+      navigator.serviceWorker.register('public/sw.js').then(watch).catch(() => {});
     });
   }
   if (TEST) {

@@ -24,7 +24,7 @@
  *   a repository sub-path such as https://user.github.io/Mobile-Phone-Game/.
  */
 
-const CACHE_VERSION = 'v5';
+const CACHE_VERSION = 'v6';
 const CACHE_NAME = `bloomrun-shell-${CACHE_VERSION}`;
 
 /** App-shell files, relative to the registration scope (the app root). */
@@ -128,21 +128,20 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Everything else: cache-first (query string ignored so ?test works),
-  // then network; successful network responses for shell files are cached.
+  // Shell files: network-first so the next open picks up a new deploy.
+  // Cache is only the offline fallback.
   event.respondWith(
     (async () => {
-      const cached = await caches.match(request, { ignoreSearch: true });
-      if (cached) return cached;
       try {
-        const res = await fetch(request);
+        const res = await fetch(request, { cache: 'no-cache' });
         if (res.ok && shellUrls().includes(new URL(request.url).href.split('?')[0])) {
           const cache = await caches.open(CACHE_NAME);
           cache.put(request, res.clone()).catch(() => {});
         }
         return res;
       } catch (err) {
-        return new Response('', { status: 504, statusText: 'Offline' });
+        const cached = await caches.match(request, { ignoreSearch: true });
+        return cached || new Response('', { status: 504, statusText: 'Offline' });
       }
     })(),
   );

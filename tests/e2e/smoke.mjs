@@ -40,7 +40,45 @@ async function waitForServer() {
 }
 
 async function tapHint(page) {
-  const hint = await page.evaluate(() => window.__bloom.hint());
+  const hint = await page.evaluate(() => {
+    const state = window.__bloom.state;
+    const cols = state.board.cols;
+    const groupAt = (start) => {
+      const kind = state.board.cells[start]?.f;
+      if (kind == null) return [];
+      const seen = new Set([start]);
+      const stack = [start];
+      while (stack.length) {
+        const cur = stack.pop();
+        const r = Math.floor(cur / cols);
+        const c = cur % cols;
+        for (const n of [cur - cols, cur + cols, c > 0 ? cur - 1 : -1, c < cols - 1 ? cur + 1 : -1]) {
+          if (n < 0 || n >= state.board.cells.length || seen.has(n)) continue;
+          if (Math.abs((n % cols) - c) + Math.abs(Math.floor(n / cols) - r) !== 1) continue;
+          if (state.board.cells[n].f === kind) {
+            seen.add(n);
+            stack.push(n);
+          }
+        }
+      }
+      return [...seen];
+    };
+    let best = -1;
+    let bi = window.__bloom.hint();
+    for (let i = 0; i < state.board.cells.length; i++) {
+      const g = groupAt(i);
+      if (g.length < 2) continue;
+      let score = g.length;
+      for (const goal of state.goals) {
+        if (goal.type === 'collect' && (goal.have || 0) < goal.count && goal.kind === state.board.cells[i].f) score += 40 + g.length * 8;
+      }
+      if (score > best) {
+        best = score;
+        bi = i;
+      }
+    }
+    return bi;
+  });
   if (hint == null) throw new Error('no legal group');
   const box = await page.locator('[data-testid="board"]').boundingBox();
   const pt = await page.evaluate((i) => {
@@ -104,7 +142,7 @@ async function runViewport(browser, name, viewport) {
   if (!(after > before)) throw new Error(name + ' tap did not score');
   await page.screenshot({ path: path.join(OUT, `${name}-level.png`) });
 
-  for (let n = 0; n < 24; n++) {
+  for (let n = 0; n < 80; n++) {
     const phase = await page.evaluate(() => window.__bloom.state && window.__bloom.state.phase);
     if (phase !== 'play') break;
     await tapHint(page);

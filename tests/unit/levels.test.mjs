@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LEVELS, WORLDS, dailyLevel, starsFor, levelById } from '../../src/engine/levels.js';
+import { LEVELS, WORLDS, dailyLevel, starsFor, levelById, goalSentence } from '../../src/engine/levels.js';
 import { startLevel, step, hintIndex } from '../../src/engine/game.js';
 import { groupAt } from '../../src/engine/board.js';
 
@@ -13,7 +13,8 @@ test('campaign has 36 levels across 4 worlds', () => {
 
 test('each level has moves, goals, and ordered star marks', () => {
   for (const level of LEVELS) {
-    assert.ok(level.moves >= 10, `level ${level.id} moves`);
+    assert.ok(level.moves >= 26, `level ${level.id} moves`);
+    assert.match(goalSentence(level), /^Goal:/);
     assert.ok(level.goals.length >= 1, `level ${level.id} goals`);
     assert.ok(level.star3 > level.star2, `level ${level.id} stars`);
     assert.ok(level.star2 >= 1);
@@ -48,18 +49,53 @@ test('starsFor awards 1 to 3 stars from leftover moves', () => {
   assert.equal(starsFor(level, true, level.star3), 3);
 });
 
-test('level 1 starts with a legal group and can be won', () => {
+function greedyTap(state) {
+  let best = -1;
+  let bi = -1;
+  for (let i = 0; i < state.board.cells.length; i++) {
+    const g = groupAt(state.board, i);
+    if (g.length < 2) continue;
+    let score = g.length;
+    const kind = state.board.cells[i].f;
+    for (const goal of state.goals) {
+      if (goal.type === 'collect' && (goal.have || 0) < goal.count && goal.kind === kind) score += 40 + g.length * 8;
+    }
+    if (score > best) {
+      best = score;
+      bi = i;
+    }
+  }
+  return bi;
+}
+
+test('level 1 needs at least 20 greedy taps and does not end early', () => {
   let state = startLevel(levelById(1));
   const hint = hintIndex(state);
   assert.ok(hint != null);
   assert.ok(groupAt(state.board, hint).length >= 2);
-  let guard = 0;
-  while (state.phase === 'play' && guard++ < 30) {
-    const i = hintIndex(state);
+  let taps = 0;
+  while (state.phase === 'play' && taps < 80) {
+    if (taps === 5) assert.equal(state.phase, 'play');
+    const i = greedyTap(state);
+    assert.ok(i >= 0);
     state = step(state, { type: 'tap', index: i }).state;
+    taps += 1;
   }
   assert.equal(state.phase, 'won');
-  assert.ok(state.stars >= 1);
+  assert.ok(taps >= 20, `level 1 ended in ${taps} taps`);
+});
+
+test('campaign levels stay open after a handful of taps', () => {
+  for (const level of LEVELS) {
+    let state = startLevel(level);
+    for (let n = 0; n < 5; n++) {
+      assert.equal(state.phase, 'play', `level ${level.id} ended after ${n} taps`);
+      const i = greedyTap(state);
+      assert.ok(i >= 0, `level ${level.id} had no move`);
+      state = step(state, { type: 'tap', index: i }).state;
+    }
+    assert.equal(state.phase, 'play', `level ${level.id} ended within 5 taps`);
+  }
 });
 
 test('daily level is stable for a date', () => {
