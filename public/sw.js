@@ -24,7 +24,7 @@
  *   a repository sub-path such as https://user.github.io/Mobile-Phone-Game/.
  */
 
-const CACHE_VERSION = 'v3';
+const CACHE_VERSION = 'v4';
 const CACHE_NAME = `bloomrun-shell-${CACHE_VERSION}`;
 
 /** App-shell files, relative to the registration scope (the app root). */
@@ -37,6 +37,7 @@ const SHELL_FILES = [
   'src/engine/game.js',
   'src/engine/progress.js',
   'src/ui/boardView.js',
+  'src/ui/themes.js',
   'src/platform/storage.js',
   'src/platform/audio.js',
   'src/platform/haptics.js',

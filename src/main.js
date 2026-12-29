@@ -23,13 +23,14 @@ import { KEYS, load, save, remove } from './platform/storage.js';
 import { makeAudio } from './platform/audio.js';
 import { makeHaptics } from './platform/haptics.js';
 import { mountBoardView } from './ui/boardView.js';
+import { THEMES, themeById } from './ui/themes.js';
 
 const TEST = location.search.includes('test');
 const audio = makeAudio();
 const haptics = makeHaptics();
 
 const settings = Object.assign(
-  { sound: true, vibration: true, reduceMotion: false },
+  { sound: true, vibration: true, reduceMotion: false, theme: 'cottage' },
   load(KEYS.settings, {}),
 );
 let progress = repairProgress(load(KEYS.profile, defaultProgress()));
@@ -69,8 +70,12 @@ function applySettings() {
   haptics.setEnabled(settings.vibration);
   view.setReduce(settings.reduceMotion || matchMedia('(prefers-reduced-motion: reduce)').matches);
   document.documentElement.classList.toggle('reduce-motion', settings.reduceMotion);
-  document.documentElement.dataset.palette = progress.palette || 'meadow';
-  view.setSkin(progress.skin || 'classic');
+  const theme = themeById(settings.theme).id;
+  settings.theme = theme;
+  document.documentElement.dataset.theme = theme;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', theme === 'jewel' ? '#1b1433' : theme === 'wash' ? '#f7f1ea' : '#fff4dc');
+  view.setTheme(theme);
 }
 
 function show(name) {
@@ -113,20 +118,37 @@ function renderMap() {
   document.getElementById('map-stars').textContent = `${totalStars(progress)} stars`;
   document.getElementById('map-lives').textContent = petalText();
   const root = document.getElementById('map-scroll');
-  root.innerHTML = WORLDS.map((world) => {
-    const nodes = LEVELS.filter((l) => l.world === world.id).map((lvl) => {
+  root.innerHTML = `<div class="garden"><div class="garden-sky" aria-hidden="true">
+      <span class="blob" style="width:120px;height:120px;left:-20px;top:40px;background:var(--accent)"></span>
+      <span class="blob" style="width:90px;height:90px;right:-10px;top:180px;background:var(--accent-2)"></span>
+    </div>${WORLDS.map((world) => {
+    const levels = LEVELS.filter((l) => l.world === world.id);
+    const pins = levels.map((lvl, i) => {
       const locked = !canPlayLevel(progress, lvl.id);
       const stars = progress.stars[lvl.id] || 0;
       const current = lvl.id === progress.unlockedLevel;
-      return `<button type="button" class="node ${locked ? 'locked' : ''} ${current ? 'current' : ''}"
-        data-testid="level-${lvl.id}" data-level="${lvl.id}" ${locked ? 'disabled' : ''}>
-        <span class="num">${lvl.id}</span>
-        <span><strong>${lvl.name}</strong><br><span class="sub">${goalSummary(lvl)}</span></span>
-        <span class="meta">${locked ? 'Locked' : starGlyph(stars)}</span>
+      const y = 24 + i * 92;
+      const swing = Math.sin(i * 0.9);
+      const x = 50 + swing * 26;
+      const side = swing >= 0 ? 'label-left' : 'label-right';
+      return `<button type="button" class="pin ${side} ${locked ? 'locked' : ''} ${current ? 'current' : ''}"
+        style="left:${x}%;top:${y}px" data-testid="level-${lvl.id}" data-level="${lvl.id}" ${locked ? 'disabled' : ''}
+        aria-label="${lvl.name}${locked ? ', locked' : ''}">
+        <span class="disc">${lvl.id}</span>
+        <span class="label">${current ? lvl.name : locked ? '' : starGlyph(stars)}</span>
       </button>`;
     }).join('');
-    return `<section class="world"><h2>${world.name}</h2><p>${world.blurb}</p><div class="path">${nodes}</div></section>`;
-  }).join('');
+    const d = levels.map((_, i) => {
+      const y = 50 + i * 92;
+      const x = 50 + Math.sin(i * 0.9) * 26;
+      return `${i === 0 ? 'M' : 'L'} ${x} ${y}`;
+    }).join(' ');
+    return `<section class="world-gate"><h2>${world.name}</h2><p>${world.blurb}</p></section>
+      <div class="path-stage"><svg viewBox="0 0 100 880" preserveAspectRatio="none" aria-hidden="true">
+        <path d="${d}" fill="none" stroke="var(--path-edge)" stroke-width="7" stroke-linecap="round"/>
+        <path d="${d}" fill="none" stroke="var(--path)" stroke-width="4.2" stroke-linecap="round"/>
+      </svg>${pins}</div>`;
+  }).join('')}</div>`;
   root.querySelectorAll('[data-level]').forEach((btn) => {
     btn.addEventListener('click', () => openLevel(Number(btn.dataset.level)));
   });
@@ -384,7 +406,10 @@ function openSettings() {
     <div class="setting"><span>Sound</span><button data-testid="toggle-sound" id="set-sound">${settings.sound ? 'On' : 'Off'}</button></div>
     <div class="setting"><span>Vibration</span><button data-testid="toggle-vibration" id="set-vib">${settings.vibration ? 'On' : 'Off'}</button></div>
     <div class="setting"><span>Reduce motion</span><button id="set-reduce">${settings.reduceMotion ? 'On' : 'Off'}</button></div>
-    <p class="fine" style="color:#5c6b62">Palette ${progress.palette}. Skins unlock with stars.</p>
+    <p>Art direction</p>
+    <div class="theme-pick">
+      ${Object.values(THEMES).map((t) => `<button type="button" data-theme-pick="${t.id}" class="${settings.theme === t.id ? 'on' : ''}">${t.name}</button>`).join('')}
+    </div>
     <div class="row" style="margin-top:12px"><button class="btn primary" data-testid="btn-close" id="ov-ok">Close</button></div>`);
   const bind = (id, key) => {
     document.getElementById(id).onclick = () => {
@@ -397,6 +422,15 @@ function openSettings() {
   bind('set-sound', 'sound');
   bind('set-vib', 'vibration');
   bind('set-reduce', 'reduceMotion');
+  overlay.querySelectorAll('[data-theme-pick]').forEach((btn) => {
+    btn.onclick = () => {
+      settings.theme = btn.dataset.themePick;
+      applySettings();
+      persist();
+      openSettings();
+      if (screen === 'map') renderMap();
+    };
+  });
   document.getElementById('ov-ok').onclick = hideOverlay;
 }
 

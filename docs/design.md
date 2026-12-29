@@ -48,3 +48,44 @@ Each world follows open → build → soft spike → breather → gate. A new ob
 **Feel.** Canvas board, 60 fps falls and pops, particles on clears, a short shake on blooms, synthesized pentatonic chimes (no sample files). Reduced motion turns off shake and particles. Touch is primary; mouse and keyboard work on desktop. Portrait phone first.
 
 **Out of scope.** Accounts, cloud saves, ads, tracking, shops, notifications, timers on the puzzle itself.
+
+## Visual research
+
+The first campaign look used one dark green field for every screen. That reads as a utility app. The games below feel inviting on a phone because the board is the brightest thing on screen, the map is a place rather than a list, and a win is staged as a small celebration.
+
+**Royal Match** uses saturated royal red, blue, and gold, with rounded glossy chrome and a board dark enough that effects stay bright. Pieces stay readable because each one has a clear silhouette plus a highlight and a shadow. Goals, the character, and the move count sit in separate top cards. Sources: [Gamelooks, Royal Match](https://gamelooks.dev/games/royal-match); [Habr, match-3 effects](https://habr.com/ru/articles/715286/). Palette notes from the store art include `#7d2c25`, `#1f538a`, `#ebac1b`.
+
+**Gardenscapes** keeps a cheerful daylight garden: flower reds, yellows, and violets on a quiet grass or pale board. The board background stays light and muted so fruit and blockers remain legible, while the world around it is dense and illustrated. Night is a lighting change on the same pieces, not a new ruleset. Sources: [Gamelooks, Gardenscapes](https://gamelooks.dev/games/gardenscapes); Playrix icon palette on [Dribbble](https://dribbble.com/shots/5024975-Gardenscapes-icons) (`#18A9A2`, `#E8A91C`, `#CA4A0D`, `#E4E4D8`).
+
+**Homescapes** is a warm cartoon interior: soft shading, no hard outlines, glossy household pieces on pale squares inside a gold rim. The room behind the board is blurred so the puzzle stays sharp. Source: [StyleDex, Homescapes](https://www.styledex.games/game/homescapes); [Gamelooks, Homescapes Cafe](https://gamelooks.dev/games/homescapes-cafe-makeover).
+
+**Candy Crush Saga** puts glossy, saturated candies on a softer pastel ground so the interactive pieces pop. The saga map is a scrolling illustrated path through themed episodes, with pins for levels and a different landscape per episode. Completed areas look brighter than locked ones. Sources: [King patent on the saga map](https://patents.google.com/patent/US20140080560A1/en); [App Store story on the candy look](https://apps.apple.com/ca/iphone/story/id1462263204); [Candy Crush map art notes](https://kleeam.artstation.com/projects/L3lDBv).
+
+**Two Dots** is flat, calm, and illustrated. Worlds change palette and scenery, while the dots stay simple and colour-distinct. The adventure map is a sequence of places, not a spreadsheet of levels. Source: [Two Dots interview](https://changetheformulamagazine.wordpress.com/2016/08/14/two-dots-interview/).
+
+**Monument Valley** feels premium because the palette is narrow and intentional: soft pastels, warm earth against cool stone, fog for depth, and almost no chrome. It was described as a painting you can touch. Sources: [Monument Valley visual breakdown](https://jachonoursproj.wordpress.com/2015/10/03/breaking-down-monument-valleys-visual-style/); [The Ringer, ten years later](https://www.theringer.com/2024/04/03/video-games/monument-valley-10-year-anniversary-ustwo-mobile-gaming-apple-ios).
+
+**Alto's Odyssey** uses bold colour, muted parallax backgrounds, and weather and light that change the mood without adding clutter. Signal over noise. Sources: [Dice, making Alto's Odyssey](https://www.dice.com/career-advice/altos-odyssey-winning-mobile-game); [Alto's Odyssey press kit](https://altosodyssey.com/press/).
+
+**Flow**, and later thatgamecompany's mobile game Sky, treat light as the subject. Deep blues and bioluminescent accents in Flow, and time-of-day colour in Sky, make a small screen feel like a place. Sky won a 2020 Webby for visual design. Sources: [Apple, Behind the Design: Sky](https://developer.apple.com/news/?id=zm47it7t); [Webby, Sky visual design](https://winners.webbyawards.com/2020/apps-software-immersive/app-features/best-visual-design-aesthetic/121572/sky-children-of-the-light).
+
+What carries over to Bloom Run:
+
+- The board sits on a quiet tray. Flowers are brighter than the tray, and each kind has a colour and a glyph.
+- One highlight and one soft shadow are enough to make a tile feel touchable.
+- The map is a winding garden path with pins, not a stack of rows.
+- A win dims the board and brings up stars, then the next step.
+- Motion is short: sway at rest, a pop on the match, petals, then a cascade that settles.
+- Type is rounded or storybook, large, and sparse.
+
+## Three art directions
+
+Nikki can switch these in Settings. Direction 1, Sunny Cottage, is the default until she picks.
+
+| Direction | Palette | Type | Board | Map |
+|---|---|---|---|---|
+| Sunny Cottage | Cream sky `#fff4dc`, coral `#e36b4a`, butter `#f0c14a`, leaf used only as a small accent | Palatino titles, Trebuchet UI | Warm wooden tray, glossy petal blooms | Sandy path through a bright cottage garden |
+| Watercolour | Paper `#f7f1ea`, blush `#e7a0b5`, powder `#9bb7d4`, sage wash `#d5e4d4` | Light serif titles | Soft paper board, washed petals, faint pigment blooms | Pale path with watercolour beds |
+| Jewel Night | Plum `#2a1844`, indigo `#1b1433`, gold `#e4c16a`, ruby and sapphire blooms | Georgia titles, gold chrome | Dark jewel tray so lit flowers glow | Lantern path through a night garden |
+
+None of these uses the earlier dark green field.

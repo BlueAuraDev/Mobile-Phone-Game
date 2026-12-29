@@ -1,23 +1,16 @@
 /**
- * Canvas flower board. Draws at device pixel ratio and animates falls,
- * pops, and a short shake. Hit testing stays in CSS pixels.
+ * Canvas flower board. Flowers sway at rest, pop on a match, and settle
+ * after a cascade. Theme colours come from the active art direction.
  */
 
 import { COLS, ROWS } from '../engine/board.js';
 import { FLOWER_GLYPHS } from '../engine/levels.js';
+import { themeById } from './themes.js';
 
-const COLORS = ['#e15b64', '#4f8fe8', '#e2b33a', '#9b74d6', '#5aaa62'];
-const SKINS = {
-  classic: { ring: 'rgba(255,255,255,0.35)', petal: 1 },
-  dew: { ring: 'rgba(190,230,255,0.8)', petal: 1.05 },
-  moon: { ring: 'rgba(220,210,255,0.85)', petal: 1 },
-  gold: { ring: 'rgba(242, 196, 90, 0.95)', petal: 1.08 },
-};
-
-export function mountBoardView(canvas, opts = {}) {
+export function mountBoardView(canvas) {
   const ctx = canvas.getContext('2d');
   let board = null;
-  let skin = 'classic';
+  let theme = themeById('cottage');
   let reduce = false;
   let cursor = null;
   let pulse = null;
@@ -27,6 +20,7 @@ export function mountBoardView(canvas, opts = {}) {
   let running = true;
   let cssW = 360;
   let cssH = 420;
+  let clock = 0;
 
   function resize() {
     const rect = canvas.getBoundingClientRect();
@@ -76,30 +70,43 @@ export function mountBoardView(canvas, opts = {}) {
     return -1;
   }
 
-  function drawFlower(x, y, tile, kind, frost, scale = 1) {
-    const s = tile * 0.42 * scale * (SKINS[skin]?.petal || 1);
+  function drawFlower(x, y, tile, kind, frost, scale, index) {
+    const sway = reduce ? 0 : Math.sin(clock * 1.6 + index * 0.7) * 0.06;
+    const bob = reduce ? 0 : Math.sin(clock * 1.3 + index) * tile * 0.015;
+    const s = tile * 0.40 * scale;
+    const color = theme.flowers[kind] || '#ccc';
     ctx.save();
-    ctx.translate(x, y);
-    ctx.fillStyle = COLORS[kind] || '#ccc';
-    for (let p = 0; p < 5; p++) {
-      const a = (Math.PI * 2 * p) / 5 - Math.PI / 2;
+    ctx.translate(x, y + bob);
+    ctx.rotate(sway);
+    ctx.fillStyle = 'rgba(40, 24, 16, 0.12)';
+    ctx.beginPath();
+    ctx.ellipse(0, s * 0.72, s * 0.55, s * 0.16, 0, 0, Math.PI * 2);
+    ctx.fill();
+    for (let p = 0; p < 6; p++) {
+      const a = (Math.PI * 2 * p) / 6 - Math.PI / 2;
       ctx.beginPath();
-      ctx.ellipse(Math.cos(a) * s * 0.55, Math.sin(a) * s * 0.55, s * 0.42, s * 0.28, a, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.ellipse(Math.cos(a) * s * 0.52, Math.sin(a) * s * 0.52, s * 0.38, s * 0.26, a, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.beginPath();
-    ctx.fillStyle = '#fff4cc';
-    ctx.arc(0, 0, s * 0.28, 0, Math.PI * 2);
+    ctx.fillStyle = theme.glow;
+    ctx.arc(0, 0, s * 0.30, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#2a2116';
-    ctx.font = `700 ${Math.round(tile * 0.28)}px sans-serif`;
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.beginPath();
+    ctx.ellipse(-s * 0.12, -s * 0.16, s * 0.12, s * 0.07, -0.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = theme.ink;
+    ctx.font = `700 ${Math.round(tile * 0.26)}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(FLOWER_GLYPHS[kind] || '', 0, 1);
     if (frost) {
-      ctx.strokeStyle = 'rgba(210, 240, 255, 0.95)';
+      ctx.strokeStyle = 'rgba(220, 244, 255, 0.95)';
       ctx.lineWidth = 3;
-      ctx.strokeRect(-tile * 0.38, -tile * 0.38, tile * 0.76, tile * 0.76);
+      roundRect(ctx, -tile * 0.38, -tile * 0.38, tile * 0.76, tile * 0.76, 8);
+      ctx.stroke();
     }
     ctx.restore();
   }
@@ -110,8 +117,8 @@ export function mountBoardView(canvas, opts = {}) {
     const jy = shake ? (Math.random() - 0.5) * shake : 0;
     ctx.save();
     ctx.translate(jx, jy);
-    roundRect(ctx, 0, 0, cssW, cssH, 18);
-    ctx.fillStyle = 'rgba(8, 22, 16, 0.28)';
+    roundRect(ctx, 0, 0, cssW, cssH, 22);
+    ctx.fillStyle = theme.board;
     ctx.fill();
 
     if (board) {
@@ -122,10 +129,13 @@ export function mountBoardView(canvas, opts = {}) {
         const x = ox + c * (tile + gap);
         const y = oy + r * (tile + gap);
         roundRect(ctx, x, y, tile, tile, 12);
-        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.fillStyle = theme.tile;
         ctx.fill();
+        ctx.strokeStyle = theme.tileEdge;
+        ctx.lineWidth = 1;
+        ctx.stroke();
         if (cursor === i || pulse === i) {
-          ctx.strokeStyle = pulse === i ? '#ffe7a3' : 'rgba(255,255,255,0.7)';
+          ctx.strokeStyle = pulse === i ? theme.glow : theme.ink;
           ctx.lineWidth = 2;
           ctx.stroke();
         }
@@ -142,38 +152,44 @@ export function mountBoardView(canvas, opts = {}) {
         let dy = y;
         let scale = 1;
         if (falling) {
-          const t = ease(falling.t);
+          const t = settle(falling.t);
           const from = cellCenter(falling.from);
           dx = from.x + (x - from.x) * t;
-          dy = from.y + (y - from.y) * t;
+          dy = from.y + (y - from.y) * Math.min(1, t);
         }
-        if (pop) scale = 1 - pop.t;
+        if (pop) scale = pop.t < 0.35 ? 1 + pop.t * 0.45 : Math.max(0, 1.15 - (pop.t - 0.35) * 1.8);
         if (cell.weed) drawWeed(dx, dy, tile);
         else if (cell.stone) drawStone(dx, dy, tile, cell.stone);
-        else if (cell.f != null) drawFlower(dx, dy, tile, cell.f, cell.frost, scale);
+        else if (cell.f != null) drawFlower(dx, dy, tile, cell.f, cell.frost, scale, i);
       }
     }
 
     for (const p of particles) {
+      ctx.save();
       ctx.globalAlpha = Math.max(0, p.life);
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
       ctx.fillStyle = p.color;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, p.r, p.r * 0.55, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.globalAlpha = 1;
+      ctx.restore();
     }
     ctx.restore();
   }
 
   function drawWeed(x, y, tile) {
+    const sway = reduce ? 0 : Math.sin(clock * 2) * 0.08;
     ctx.save();
     ctx.translate(x, y);
-    ctx.strokeStyle = '#8fbf6a';
+    ctx.rotate(sway);
+    ctx.strokeStyle = theme.id === 'jewel' ? '#8fbf6a' : '#5f8f45';
     ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
     for (let i = -1; i <= 1; i++) {
       ctx.beginPath();
       ctx.moveTo(i * 6, tile * 0.22);
-      ctx.quadraticCurveTo(i * 10, 0, i * 4, -tile * 0.22);
+      ctx.quadraticCurveTo(i * 10, 0, i * 4, -tile * 0.24);
       ctx.stroke();
     }
     ctx.restore();
@@ -182,8 +198,12 @@ export function mountBoardView(canvas, opts = {}) {
   function drawStone(x, y, tile, hp) {
     ctx.save();
     ctx.translate(x, y);
-    ctx.fillStyle = hp > 1 ? '#8d8680' : '#b7b1aa';
+    ctx.fillStyle = hp > 1 ? '#8d8680' : '#c4bdb4';
     roundRect(ctx, -tile * 0.32, -tile * 0.28, tile * 0.64, tile * 0.56, 10);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.beginPath();
+    ctx.ellipse(-tile * 0.08, -tile * 0.1, tile * 0.1, tile * 0.05, -0.4, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#3d3834';
     ctx.font = `700 ${Math.round(tile * 0.28)}px sans-serif`;
@@ -198,14 +218,16 @@ export function mountBoardView(canvas, opts = {}) {
     if (!running) return;
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
+    clock += dt;
     if (shake > 0) shake = Math.max(0, shake - dt * 28);
     for (const a of anim) a.t = Math.min(1, a.t + dt / a.dur);
     anim = anim.filter((a) => a.t < 1);
     for (const p of particles) {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
-      p.vy += 80 * dt;
-      p.life -= dt * 1.8;
+      p.vy += 90 * dt;
+      p.rot += p.spin * dt;
+      p.life -= dt * 1.6;
     }
     particles = particles.filter((p) => p.life > 0);
     draw();
@@ -219,7 +241,8 @@ export function mountBoardView(canvas, opts = {}) {
   return {
     resize,
     setBoard(next) { board = next; },
-    setSkin(next) { skin = next || 'classic'; },
+    setTheme(id) { theme = themeById(id); },
+    setSkin() {},
     setReduce(v) { reduce = !!v; if (reduce) { particles = []; shake = 0; } },
     setCursor(i) { cursor = i; },
     setPulse(i) { pulse = i; },
@@ -227,25 +250,28 @@ export function mountBoardView(canvas, opts = {}) {
     cellCenter,
     pop(indices) {
       if (reduce) return;
-      for (const i of indices) anim.push({ kind: 'pop', i, t: 0, dur: 0.16 });
-      for (const i of indices) anim.push({ kind: 'hide', i, t: 0, dur: 0.16 });
+      for (const i of indices) anim.push({ kind: 'pop', i, t: 0, dur: 0.22 });
+      for (const i of indices) anim.push({ kind: 'hide', i, t: 0, dur: 0.22 });
     },
     fall(moves) {
       if (reduce) return;
-      for (const m of moves) anim.push({ kind: 'fall', from: m.from, to: m.to, t: 0, dur: 0.22 });
+      for (const m of moves) anim.push({ kind: 'fall', from: m.from, to: m.to, t: 0, dur: 0.28 });
     },
     burst(index, kind) {
       if (reduce) return;
       const { x, y } = cellCenter(index);
-      for (let n = 0; n < 8; n++) {
-        const a = (Math.PI * 2 * n) / 8;
+      const color = theme.flowers[kind] || '#fff';
+      for (let n = 0; n < 12; n++) {
+        const a = (Math.PI * 2 * n) / 12;
         particles.push({
           x, y,
-          vx: Math.cos(a) * 70,
-          vy: Math.sin(a) * 70 - 20,
-          r: 3,
+          vx: Math.cos(a) * (50 + (n % 3) * 18),
+          vy: Math.sin(a) * 50 - 30,
+          r: 3.2,
+          rot: a,
+          spin: 4,
           life: 1,
-          color: COLORS[kind] || '#fff',
+          color: n % 2 ? color : theme.glow,
         });
       }
     },
@@ -259,8 +285,9 @@ export function mountBoardView(canvas, opts = {}) {
   };
 }
 
-function ease(t) {
-  return 1 - Math.pow(1 - t, 3);
+function settle(t) {
+  const c = 1.4;
+  return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2);
 }
 
 function roundRect(ctx, x, y, w, h, r) {
