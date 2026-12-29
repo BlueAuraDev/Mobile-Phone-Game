@@ -34,9 +34,9 @@ afterEach(() => {
 });
 
 test('KEYS are versioned, stable strings', () => {
-  assert.equal(KEYS.run, 'bloomrun.run.v1');
-  assert.equal(KEYS.profile, 'bloomrun.profile.v1');
-  assert.equal(KEYS.settings, 'bloomrun.settings.v1');
+  assert.equal(KEYS.run, 'bloomrun.run.v2');
+  assert.equal(KEYS.profile, 'bloomrun.profile.v2');
+  assert.equal(KEYS.settings, 'bloomrun.settings.v2');
   assert.ok(Object.isFrozen(KEYS));
 });
 

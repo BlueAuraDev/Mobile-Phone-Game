@@ -23,9 +23,9 @@
 
 /** localStorage keys. Versioned so a future schema change can migrate. */
 export const KEYS = Object.freeze({
-  run: 'bloomrun.run.v1',
-  profile: 'bloomrun.profile.v1',
-  settings: 'bloomrun.settings.v1',
+  run: 'bloomrun.run.v2',
+  profile: 'bloomrun.profile.v2',
+  settings: 'bloomrun.settings.v2',
 });
 
 /** In-memory mirror used when localStorage is missing or throws. */

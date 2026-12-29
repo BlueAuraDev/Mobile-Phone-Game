@@ -1,4 +1,6 @@
-# Bloom Run — Design Document
+# Bloom Run — earlier prototype design
+
+The current campaign design is in [`design.md`](design.md). The notes below describe the earlier eight-board prototype.
 
 A pocket roguelite puzzle for phones, designed from the research report in
 `reports/ADHD friendly mobile game design.md`. Every rule below traces to a
