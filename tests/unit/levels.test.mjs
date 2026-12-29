@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { LEVELS, WORLDS, dailyLevel, starsFor, levelById, goalSentence } from '../../src/engine/levels.js';
 import { startLevel, step, hintIndex } from '../../src/engine/game.js';
-import { groupAt } from '../../src/engine/board.js';
+import { groupAt, neighbours } from '../../src/engine/board.js';
 
 test('campaign has 36 levels across 4 worlds', () => {
   assert.equal(LEVELS.length, 36);
@@ -59,6 +59,16 @@ function greedyTap(state) {
     const kind = state.board.cells[i].f;
     for (const goal of state.goals) {
       if (goal.type === 'collect' && (goal.have || 0) < goal.count && goal.kind === kind) score += 40 + g.length * 8;
+      if ((goal.type === 'weed' || goal.type === 'stone' || goal.type === 'frost') && (goal.have || 0) < goal.count) {
+        for (const gi of g) {
+          for (const n of neighbours(state.board, gi)) {
+            const cell = state.board.cells[n];
+            if (goal.type === 'weed' && cell.weed) score += 30;
+            if (goal.type === 'stone' && cell.stone) score += 30;
+            if (goal.type === 'frost' && cell.frost) score += 16;
+          }
+        }
+      }
     }
     if (score > best) {
       best = score;
@@ -68,7 +78,41 @@ function greedyTap(state) {
   return bi;
 }
 
-test('level 1 needs at least 20 greedy taps and does not end early', () => {
+function playSeed(level, seed) {
+  let state = startLevel({ ...level, seed: 'seed-' + seed });
+  let taps = 0;
+  while (state.phase === 'play' && taps < 90) {
+    const i = greedyTap(state);
+    if (i < 0) break;
+    state = step(state, { type: 'tap', index: i }).state;
+    taps += 1;
+  }
+  return { won: state.phase === 'won', taps };
+}
+
+test('level 1 is winnable for a newcomer and still takes 20+ taps', () => {
+  const level = levelById(1);
+  const results = [];
+  for (let seed = 1; seed <= 50; seed++) results.push(playSeed(level, seed));
+  const wins = results.filter((r) => r.won);
+  const taps = wins.map((r) => r.taps).sort((a, b) => a - b);
+  const median = taps[Math.floor(taps.length / 2)] || 0;
+  assert.ok(wins.length / 50 >= 0.9, `level 1 win rate ${wins.length}/50`);
+  assert.ok(median >= 20, `level 1 median taps ${median}`);
+});
+
+test('levels 2-9 are usually won by greedy play', () => {
+  for (let id = 2; id <= 9; id++) {
+    const level = levelById(id);
+    let wins = 0;
+    for (let seed = 1; seed <= 50; seed++) {
+      if (playSeed(level, seed).won) wins += 1;
+    }
+    assert.ok(wins / 50 >= 0.7, `level ${id} win rate ${wins}/50`);
+  }
+});
+
+test('level 1 does not end in a handful of taps', () => {
   let state = startLevel(levelById(1));
   const hint = hintIndex(state);
   assert.ok(hint != null);
@@ -82,7 +126,7 @@ test('level 1 needs at least 20 greedy taps and does not end early', () => {
     taps += 1;
   }
   assert.equal(state.phase, 'won');
-  assert.ok(taps >= 20, `level 1 ended in ${taps} taps`);
+  assert.ok(taps >= 16, `level 1 ended in ${taps} taps`);
 });
 
 test('campaign levels stay open after a handful of taps', () => {

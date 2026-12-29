@@ -3,15 +3,10 @@
  * Bloom Run — service worker: offline app shell.
  *
  * Strategy
- *   - App shell (index.html, every module under src/, styles, manifest,
- *     icons) is precached on install under a VERSIONED cache name and served
- *     cache-first. Bump CACHE_VERSION whenever any listed file changes; the
- *     old cache is deleted on activate. The Pages workflow also stamps the
- *     commit SHA into CACHE_VERSION on every deploy, so installed players
- *     never run a new index.html against stale cached modules.
- *   - Navigation requests (opening the app) are network-first so a fresh
- *     deploy is picked up when online, falling back to the cached index.html
- *     when offline.
+ *   - Navigations, HTML, JS, and CSS are network-first. The cache is only
+ *     used when the network fails, so the next open picks up a new deploy.
+ *     version.json is never cached.
+ *   - The Pages workflow stamps the commit SHA into CACHE_VERSION on deploy.
  *   - skipWaiting() + clients.claim() so a new worker takes over immediately
  *     (the game saves after every tap, so there is nothing to lose).
  *
@@ -24,7 +19,7 @@
  *   a repository sub-path such as https://user.github.io/Mobile-Phone-Game/.
  */
 
-const CACHE_VERSION = 'v6';
+const CACHE_VERSION = 'v7';
 const CACHE_NAME = `bloomrun-shell-${CACHE_VERSION}`;
 
 /** App-shell files, relative to the registration scope (the app root). */
@@ -38,6 +33,7 @@ const SHELL_FILES = [
   'src/engine/progress.js',
   'src/ui/boardView.js',
   'src/ui/themes.js',
+  'src/version.js',
   'src/platform/storage.js',
   'src/platform/audio.js',
   'src/platform/haptics.js',
@@ -99,6 +95,7 @@ function isCacheable(request) {
   if (request.method !== 'GET') return false;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return false;
+  if (url.pathname.endsWith('/version.json') || url.pathname.endsWith('version.json')) return false;
   // Only handle things inside our scope.
   return url.href.startsWith(scopeUrl());
 }
