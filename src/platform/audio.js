@@ -239,6 +239,21 @@ export function makeAudio(opts = {}) {
       tone({ freq: 660, dur: 0.035, gain: 0.05, type: 'sine' });
     },
 
+    /** Star earned on the win card. Pitch rises with the star index. */
+    star(n = 1) {
+      pluck(note(6 + n * 2), 0, 0.2, 0.22);
+    },
+
+    /** Soft map / menu whoosh. */
+    whoosh() {
+      tone({ freq: 420, dur: 0.12, gain: 0.05, type: 'sine', glide: 620 });
+    },
+
+    /** Blocker chip: a short woody knock. */
+    chip() {
+      tone({ freq: 180, dur: 0.08, gain: 0.1, type: 'triangle', glide: 140 });
+    },
+
     /**
      * Zen Garden: a soft pad chord rooted on pentatonic degree k, slow
      * attack and release so overlapping taps blur into an ambient wash.

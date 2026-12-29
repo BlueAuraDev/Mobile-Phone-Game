@@ -1,1000 +1,537 @@
 /**
- * Bloom Run — controller (src/main.js).
- *
- * The only module that knows about every layer. It:
- *   - boots: loads settings / profile / run from storage (repairing or
- *     discarding a save the engine could not play), applies the palette and
- *     accessibility classes, registers the service worker, then shows the
- *     recap card (run in progress) or the home screen;
- *   - turns every engine `step()` result into board animations, effects,
- *     sounds, haptics and overlay screens;
- *   - saves the run after every step and the profile after every run;
- *   - keeps the profile (lifetime seeds, runs, Full Blooms, bests, Gentle soil);
- *   - banks the seeds of a live run before it is replaced ("nothing is ever
- *     lost by stopping");
- *   - exposes `window.__bloom` for the e2e smoke test when `?test` is set.
- *
- * Input timing: the engine is synchronous, so a tap is applied the instant it
- * lands whenever the board on screen matches the engine grid. While a clear
- * is animating (pop + fall, ~450 ms) the board is `busy`: taps made then are
- * queued (oldest first, up to MAX_PENDING_TAPS) and replayed one per paint,
- * each remapped through the gravity moves of every step it straddles, so the
- * tile the player aimed at is the tile that clears. A tap beyond the queue
- * gets a shake + tick, never silence. The only taps deliberately ignored are
- * the ~300 ms after an overlay closes: the second half of a double-tap on a
- * card must not land on the board underneath.
- *
- * Robustness: every animation chain is guarded by a watchdog that re-renders
- * from state if a paint is overdue, and a chain bails out (resolving any
- * board-won card it is waiting on) when the run it belongs to is replaced.
- *
- * Contracts: docs/ARCHITECTURE.md. Engine is pure; this file owns all time
- * (Date via the session clock), randomness for seeds, and the DOM wiring.
+ * Bloom Run controller. Owns screens, saves, and the play loop.
+ * Engine modules stay pure; this file talks to the DOM, audio, and storage.
  */
 
-import { newRun, step, hintIndex, hintGroup, hasMove, targetFor, BOARDS_PER_RUN } from './engine/run.js';
-import { makeRng } from './engine/rng.js';
-import { CHARMS, charmById, applyScore } from './engine/charms.js';
-import { UNLOCKS, unlockedFor, newlyUnlocked } from './engine/unlocks.js';
-import { WILD, COLS, ROWS } from './engine/grid.js';
-import { mountBoard, mountHud } from './ui/board.js';
-import { mountScreens } from './ui/screens.js';
-import { makeFx } from './ui/fx.js';
-import { T } from './ui/i18n.js';
+import { LEVELS, WORLDS, levelById, dailyLevel, endlessLevel, FLOWER_NAMES, FLOWER_GLYPHS } from './engine/levels.js';
+import { startLevel, step, hintIndex } from './engine/game.js';
+import {
+  defaultProgress,
+  repairProgress,
+  refillLives,
+  spendLife,
+  recordWin,
+  totalStars,
+  newlyUnlocked,
+  msToNextLife,
+  dailyUnlocked,
+  endlessUnlocked,
+  canPlayLevel,
+  MAX_LIVES,
+} from './engine/progress.js';
 import { KEYS, load, save, remove } from './platform/storage.js';
 import { makeAudio } from './platform/audio.js';
 import { makeHaptics } from './platform/haptics.js';
-import { makeSessionClock } from './platform/time.js';
+import { mountBoardView } from './ui/boardView.js';
+import { THEMES, themeById } from './ui/themes.js';
 
-// ---------------------------------------------------------------------------
-// Defaults & persisted state
-// ---------------------------------------------------------------------------
-
-/** `?test` in the URL enables the e2e hook (window.__bloom). */
-const TEST_MODE = location.search.includes('test');
-
-const defaultSettings = () => ({
-  sound: true,
-  haptics: true,
-  reduceEffects: false,
-  largeText: false,
-  palette: 'meadow',
-});
-
-const defaultProfile = () => ({
-  lifetimeSeeds: 0,
-  runs: 0,
-  fullBlooms: 0,
-  bestSeason: 0,
-  dailyBest: null, // { date: 'YYYY-MM-DD', seeds }
-  consecutiveLosses: 0,
-  playedMsByDay: {},
-  // Extras (additive): first-run coach done, first board-cleared card
-  // explained, first draft seen (legacy), and unlocks earned by banking an
-  // abandoned run that still need announcing.
-  onboarded: false,
-  boardWonExplained: false,
-  draftSeen: false,
-  pendingUnlocks: [],
-});
-
-/** Merge a loaded object over defaults so new fields never come back undefined. */
-function withDefaults(loaded, defaults) {
-  return loaded && typeof loaded === 'object' ? { ...defaults, ...loaded } : defaults;
-}
-
-const PHASES = ['play', 'draft', 'replace', 'won', 'ended'];
-const MODES = ['season', 'daily', 'zen'];
-
-/**
- * Validate and repair a saved run so the engine and the render path can
- * rely on its shape. Returns null when the save is unusable (no grid, unknown
- * phase, an rng the engine cannot restore): such a save is discarded rather
- * than crashing boot on every launch. Missing or non-numeric counters are
- * defaulted; a malformed `charms` becomes [].
- */
-function normaliseRun(raw) {
-  if (!raw || typeof raw !== 'object') return null;
-  const grid = raw.grid;
-  if (!grid || !Array.isArray(grid.cells) || grid.cells.length !== COLS * ROWS) return null;
-  if (!grid.cells.every((v) => Number.isInteger(v) && v >= -1 && v <= WILD)) return null;
-  if (!PHASES.includes(raw.phase)) return null;
-  try {
-    makeRng.from(raw.rng);
-  } catch {
-    return null;
-  }
-  const num = (v, d) => (Number.isFinite(v) ? v : d);
-  const s = { ...raw, grid: { cols: COLS, rows: ROWS, cells: grid.cells.slice() } };
-  s.mode = MODES.includes(s.mode) ? s.mode : 'season';
-  s.charms = Array.isArray(s.charms) ? s.charms.filter((id) => !!charmById(id)) : [];
-  s.draft = Array.isArray(s.draft) ? s.draft : null;
-  s.unlockedCharmIds = Array.isArray(s.unlockedCharmIds) ? s.unlockedCharmIds : undefined;
-  s.boardIndex = Math.max(0, Math.min(BOARDS_PER_RUN - 1, num(s.boardIndex, 0) | 0));
-  s.score = num(s.score, 0);
-  s.totalScore = num(s.totalScore, 0);
-  s.seeds = num(s.seeds, 0);
-  if (s.mode === 'zen') {
-    s.moves = Infinity;
-    s.target = Infinity;
-  } else {
-    s.moves = num(s.moves, 0);
-    s.target = num(s.target, targetFor(s.boardIndex, !!s.gentle));
-  }
-  for (const k of ['boardMoveIndex', 'lastK', 'maxKThisBoard', 'pollenCounter', 'carryScore', 'bestGroup', 'carriedIn']) {
-    s[k] = num(s[k], 0);
-  }
-  s.stats = { clears: 0, blooms: 0, ...(s.stats && typeof s.stats === 'object' ? s.stats : {}) };
-  s.gentle = !!s.gentle;
-  if (s.phase === 'replace' && typeof s.pendingCharm !== 'string') s.phase = 'play';
-  if (s.phase === 'draft' && !s.draft) s.phase = 'play';
-  return s;
-}
-
-/** 'won' and 'ended' are terminal: the run is over, nothing to resume. */
-const isTerminal = (s) => !s || s.phase === 'won' || s.phase === 'ended';
-
-/**
- * `settings` is shared by reference with fx.js and screens.js, so it is
- * mutated in place (never reassigned). `profile` and `state` are ours alone.
- */
-const settings = withDefaults(load(KEYS.settings, null), defaultSettings());
-let profile = withDefaults(load(KEYS.profile, null), defaultProfile());
-if (!Array.isArray(profile.pendingUnlocks)) profile.pendingUnlocks = [];
-let state = normaliseRun(load(KEYS.run, null));
-
-// ---------------------------------------------------------------------------
-// Platform + UI
-// ---------------------------------------------------------------------------
-
+const TEST = location.search.includes('test');
 const audio = makeAudio();
 const haptics = makeHaptics();
-const clock = makeSessionClock();
 
-const html = document.documentElement;
-const hud = mountHud(document, { charmById });
-const board = mountBoard(document.getElementById('board'), { onTap });
-const fx = makeFx(document.getElementById('fx'), { audio, haptics, settings });
-const screens = mountScreens(document.getElementById('screens'), {
-  settings,
-  charmById,
-  charms: CHARMS,
-  unlocks: UNLOCKS,
-  onSettings,
-  onUiTap: () => fx.tapUi(),
-  applyScore,
-});
-const menuBtn = document.getElementById('menu-btn');
-const charmSlots = document.getElementById('charms');
-const boardEl = document.getElementById('board');
+const settings = Object.assign(
+  { sound: true, vibration: true, reduceMotion: false, theme: 'midnight' },
+  load(KEYS.settings, {}),
+);
+let progress = repairProgress(load(KEYS.profile, defaultProgress()));
+let run = load(KEYS.run, null);
 
-// ----- Input timing (see header) ------------------------------------------
-/** True while the board on screen is behind the engine (a clear is animating). */
+const views = {
+  home: document.getElementById('view-home'),
+  map: document.getElementById('view-map'),
+  play: document.getElementById('view-play'),
+};
+const overlay = document.getElementById('overlay');
+const canvas = document.getElementById('board');
+const view = mountBoardView(canvas);
+
+let screen = 'home';
+let level = null;
 let busy = false;
-/** Steps dispatched / steps whose final grid has been painted. */
-let dispatchedNo = 0;
-let paintedNo = 0;
-/** Number of the step whose final grid the DOM currently shows. */
-let shownStep = 0;
-/** Taps made while busy, oldest first: { index, pointer, asOf } (asOf = shownStep when tapped). */
-let pendingTaps = [];
-const MAX_PENDING_TAPS = 4;
-/** Per-step remaps for queued taps: stepNo → { cleared:Set, moves:Map(from→to), shuffled }. */
-const remaps = new Map();
-/** Serialises event handling so two quick steps never interleave animations. */
-let queue = Promise.resolve();
-/** Board taps before this time are ignored (an overlay just closed). */
-let ignoreTapsUntil = 0;
-const HIDE_GRACE_MS = 300;
-/** A menu / charm-slot action requested while busy; run at the next paint instead of dropped. */
-let afterPaint = null;
-/** Bumped whenever the live run is replaced so an in-flight chain bails out. */
-let runGen = 0;
-/** Resolver of the board-won card the current chain is waiting on (null otherwise). */
-let pendingCardResolve = null;
-/** Watchdog (docs/FIRST_RUN_UX.md §7): re-render from state if a paint is overdue. */
-let watchdog = null;
-const WATCHDOG_MS = 600;
+let cursor = 0;
+let pendingWin = null;
 
-// ---------------------------------------------------------------------------
-// Settings
-// ---------------------------------------------------------------------------
-
-/** Push the settings object onto the document and the platform layer. */
-function applySettings() {
-  const unlockedPalettes = unlockedFor(profile.lifetimeSeeds).palettes;
-  const palette = settings.palette || 'meadow';
-  // 'night' (UI id) and 'night-garden' (unlock id) both select the same CSS.
-  const canon = palette === 'night' ? 'night-garden' : palette;
-  html.dataset.palette = unlockedPalettes.includes(canon) ? palette : 'meadow';
-  html.classList.toggle('large-text', !!settings.largeText);
-  html.classList.toggle('reduce-effects', !!settings.reduceEffects);
-  board.setReduceEffects(!!settings.reduceEffects);
-  audio.setEnabled(settings.sound !== false);
-  haptics.setEnabled(settings.haptics !== false);
+function today() {
+  const d = new Date();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${m}-${day}`;
 }
 
-/** screens.js calls this with a partial patch from the Settings screen. */
-function onSettings(patch) {
-  Object.assign(settings, patch || {});
+function persist() {
+  save(KEYS.profile, progress);
   save(KEYS.settings, settings);
-  applySettings();
-}
-
-// ---------------------------------------------------------------------------
-// Persistence helpers
-// ---------------------------------------------------------------------------
-
-/** Save the live run, or clear the slot when the run is over / absent. */
-function saveRun() {
-  if (state && !isTerminal(state)) save(KEYS.run, state);
+  if (run && run.phase === 'play') save(KEYS.run, { level, state: run });
   else remove(KEYS.run);
 }
 
-/** Flush session time into the profile and save it. */
-function saveProfile() {
-  clock.tick(profile);
-  save(KEYS.profile, profile);
+function applySettings() {
+  audio.setEnabled(settings.sound);
+  haptics.setEnabled(settings.vibration);
+  view.setReduce(settings.reduceMotion || matchMedia('(prefers-reduced-motion: reduce)').matches);
+  document.documentElement.classList.toggle('reduce-motion', settings.reduceMotion);
+  const theme = themeById(settings.theme).id;
+  settings.theme = theme;
+  document.documentElement.dataset.theme = theme;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  const themeColor = { midnight: '#0b1228', jewel: '#1b1433', wash: '#f7f1ea', cottage: '#fff4dc' };
+  if (meta) meta.setAttribute('content', themeColor[theme] || '#0b1228');
+  view.setTheme(theme);
 }
 
-// ---------------------------------------------------------------------------
-// Rendering
-// ---------------------------------------------------------------------------
+function show(name) {
+  screen = name;
+  for (const [key, el] of Object.entries(views)) el.hidden = key !== name;
+  if (name === 'play') requestAnimationFrame(() => view.resize());
+}
 
-function updateHud(s = state) {
-  if (!s) return;
-  hud.update({
-    boardIndex: s.boardIndex,
-    moves: s.moves,
-    score: s.score,
-    target: s.target,
-    charms: s.charms,
-    mode: s.mode,
-    gentle: !!s.gentle,
+function hideOverlay() {
+  overlay.hidden = true;
+  overlay.innerHTML = '';
+}
+
+function card(html) {
+  overlay.hidden = false;
+  overlay.innerHTML = `<div class="card" role="dialog">${html}</div>`;
+}
+
+function petalText() {
+  progress = refillLives(progress, Date.now());
+  return '♥'.repeat(progress.lives) + '♡'.repeat(MAX_LIVES - progress.lives);
+}
+
+function renderHome() {
+  progress = refillLives(progress, Date.now());
+  const stars = totalStars(progress);
+  document.getElementById('home-progress').textContent =
+    `${stars} stars · level ${Math.min(progress.unlockedLevel, 36)} · ${progress.lives} petals`;
+  const dailyBtn = document.getElementById('btn-daily');
+  const endlessBtn = document.getElementById('btn-endless');
+  dailyBtn.disabled = !dailyUnlocked(progress);
+  endlessBtn.disabled = !endlessUnlocked(progress);
+  dailyBtn.textContent = dailyUnlocked(progress) ? 'Daily Garden' : 'Daily Garden · clear level 3';
+  endlessBtn.textContent = endlessUnlocked(progress) ? 'Endless Beds' : 'Endless Beds · clear level 6';
+  show('home');
+}
+
+function renderMap() {
+  progress = refillLives(progress, Date.now());
+  document.getElementById('map-stars').textContent = `${totalStars(progress)} stars`;
+  document.getElementById('map-lives').textContent = petalText();
+  const root = document.getElementById('map-scroll');
+  root.innerHTML = `<div class="garden"><div class="garden-sky" aria-hidden="true">
+      <span class="blob" style="width:120px;height:120px;left:-20px;top:40px;background:var(--accent)"></span>
+      <span class="blob" style="width:90px;height:90px;right:-10px;top:180px;background:var(--accent-2)"></span>
+    </div>${WORLDS.map((world) => {
+    const levels = LEVELS.filter((l) => l.world === world.id);
+    const pins = levels.map((lvl, i) => {
+      const locked = !canPlayLevel(progress, lvl.id);
+      const stars = progress.stars[lvl.id] || 0;
+      const current = lvl.id === progress.unlockedLevel;
+      const y = 24 + i * 92;
+      const swing = Math.sin(i * 0.9);
+      const x = 50 + swing * 26;
+      const side = swing >= 0 ? 'label-left' : 'label-right';
+      return `<button type="button" class="pin ${side} ${locked ? 'locked' : ''} ${current ? 'current' : ''}"
+        style="left:${x}%;top:${y}px" data-testid="level-${lvl.id}" data-level="${lvl.id}" ${locked ? 'disabled' : ''}
+        aria-label="${lvl.name}${locked ? ', locked' : ''}">
+        <span class="disc">${lvl.id}</span>
+        <span class="label">${current ? lvl.name : locked ? '' : starGlyph(stars)}</span>
+      </button>`;
+    }).join('');
+    const d = levels.map((_, i) => {
+      const y = 50 + i * 92;
+      const x = 50 + Math.sin(i * 0.9) * 26;
+      return `${i === 0 ? 'M' : 'L'} ${x} ${y}`;
+    }).join(' ');
+    return `<section class="world-gate"><h2>${world.name}</h2><p>${world.blurb}</p></section>
+      <div class="path-stage"><svg viewBox="0 0 100 880" preserveAspectRatio="none" aria-hidden="true">
+        <path d="${d}" fill="none" stroke="var(--path-edge)" stroke-width="7" stroke-linecap="round"/>
+        <path d="${d}" fill="none" stroke="var(--path)" stroke-width="4.2" stroke-linecap="round"/>
+      </svg>${pins}</div>`;
+  }).join('')}</div>`;
+  root.querySelectorAll('[data-level]').forEach((btn) => {
+    btn.addEventListener('click', () => openLevel(Number(btn.dataset.level)));
   });
+  show('map');
+  const current = root.querySelector('.node.current');
+  if (current) current.scrollIntoView({ block: 'center' });
 }
 
-/** Lantern: ring the best group while the board is playable. */
-function refreshHint(s = state) {
-  const lantern = !!s && s.phase === 'play' && s.charms.some((id) => {
-    const c = charmById(id);
-    return !!(c && c.hooks && c.hooks.hint);
-  });
-  board.setHint(lantern ? hintIndex(s) : null);
+function starGlyph(n) {
+  return '★★★'.slice(0, n) + '☆☆☆'.slice(0, 3 - n);
 }
 
-/** Paint the whole board + HUD from the current state (the DOM is now current). */
-function renderAll() {
-  if (!state) return;
-  board.render(state.grid);
-  updateHud(state);
-  refreshHint(state);
-  shownStep = dispatchedNo;
+function goalSummary(lvl) {
+  return lvl.goals.map((g) => {
+    if (g.type === 'score') return `Score ${g.target}`;
+    if (g.type === 'collect') return `${g.count} ${FLOWER_NAMES[g.kind]}`;
+    if (g.type === 'weed') return `${g.count} weeds`;
+    if (g.type === 'stone') return `${g.count} stones`;
+    if (g.type === 'frost') return `${g.count} frost`;
+    return '';
+  }).join(' · ');
 }
 
-/** Drop every tile in from above (fresh board). */
-function animateBoardIn(grid = state && state.grid) {
-  if (!grid) return Promise.resolve();
-  const spawned = grid.cells.map((_, i) => i);
-  return board.animateFall({ moves: [], spawned });
+function openLevel(id) {
+  const lvl = levelById(id);
+  if (!lvl || !canPlayLevel(progress, id)) return;
+  progress = refillLives(progress, Date.now());
+  if (progress.lives <= 0) {
+    const wait = Math.ceil(msToNextLife(progress, Date.now()) / 60000);
+    card(`<h2>The petals are resting</h2>
+      <p>A petal returns in about ${Math.max(1, wait)} min. Daily Garden and Endless Beds stay open.</p>
+      <div class="row"><button class="btn primary" id="ov-ok">Back to the path</button></div>`);
+    document.getElementById('ov-ok').onclick = () => { hideOverlay(); renderMap(); };
+    return;
+  }
+  card(`<h2>${lvl.name}</h2>
+    <p>Level ${lvl.id} · ${lvl.moves} moves</p>
+    <p>${goalSummary(lvl)}</p>
+    <p>Stars: finish, then leave ${lvl.star2} or ${lvl.star3} moves.</p>
+    ${lvl.intro ? `<p>${lvl.intro}</p>` : ''}
+    <div class="row">
+      <button class="btn" id="ov-back">Path</button>
+      <button class="btn primary" data-testid="btn-start-level" id="ov-start">Start</button>
+    </div>`);
+  document.getElementById('ov-back').onclick = () => { hideOverlay(); renderMap(); };
+  document.getElementById('ov-start').onclick = () => begin(lvl);
 }
 
-/**
- * First-run coach (docs/FIRST_RUN_UX.md §1): three beats on board 1 of a
- * player's first-ever Season or Daily run, never for returning players.
- *   Beat 1  before the first clear: "Tap any group of 2+ matching flowers"
- *           and the whole best group pulses (stays until a clear lands, so a
- *           missed first tap still has something to aim for).
- *   Beat 2  after the first clear: "Fill the bar before your moves run out"
- *           and the target bar + moves label pulse once.
- *   Beat 3  the bar fills: the board-cleared card explains what comes next.
- * Coach lines never block input. `profile.onboarded` is set once the first
- * board is won or the run ends.
- */
-function coachActive(s = state) {
-  return !!s && !profile.onboarded && (profile.runs | 0) === 0 && s.mode !== 'zen' && s.boardIndex === 0;
-}
-
-/** Beat 1 (or nothing): called whenever the board becomes visible. */
-function maybeOnboard() {
-  const show = coachActive() && state.phase === 'play';
-  if (show && (state.stats.clears | 0) === 0) {
-    board.pulse(hintGroup(state));
-    hud.toast(T.hud.coachTap);
+function begin(lvl) {
+  hideOverlay();
+  level = lvl;
+  run = startLevel(lvl);
+  cursor = 0;
+  pendingWin = null;
+  persist();
+  show('play');
+  paintPlay();
+  audio.whoosh();
+  if (lvl.id === 1 && !progress.tutorialDone) {
+    setCoach('Tap a group of two or more matching flowers.');
+    view.setPulse(hintIndex(run));
+  } else if (lvl.intro && !progress.seenIntro[lvl.id]) {
+    setCoach(lvl.intro);
   } else {
-    board.pulse(null);
-    if (!show) hud.toast(null);
+    setCoach('');
   }
 }
 
-/** Beat 2: right after the first clear of the first board. */
-function coachAfterFirstClear(s) {
-  if (!coachActive(s) || (s.stats.clears | 0) !== 1) return;
-  board.pulse(null);
-  hud.toast(T.hud.coachFill, 6000);
-  hud.highlightGoal();
+function setCoach(text) {
+  const el = document.getElementById('coach');
+  el.hidden = !text;
+  el.textContent = text || '';
 }
 
-function endOnboarding() {
-  if (!profile.onboarded) {
-    profile.onboarded = true;
-    saveProfile();
-  }
-  board.pulse(null);
-  hud.toast(null);
+function paintPlay() {
+  if (!run || !level) return;
+  document.getElementById('play-name').textContent =
+    level.id === 'daily' ? 'Daily Garden' : level.id === 'endless' ? `Endless · wave ${run.wave}` : `${level.id} · ${level.name}`;
+  document.getElementById('play-moves').textContent = `${run.moves} moves`;
+  document.getElementById('play-score').textContent = String(run.score);
+  document.getElementById('play-goals').innerHTML = run.goals.map((g) => {
+    const have = g.type === 'score' ? run.score : g.type === 'endless' ? run.score : (g.have || 0);
+    const need = g.type === 'score' ? g.target : g.type === 'endless' ? '∞' : g.count;
+    const done = g.type !== 'endless' && have >= need;
+    const label = g.type === 'collect' ? `${FLOWER_GLYPHS[g.kind]} ${have}/${need}`
+      : g.type === 'score' ? `Score ${have}/${need}`
+      : g.type === 'endless' ? `Score ${have}`
+      : `${g.type} ${have}/${need}`;
+    return `<span class="goal ${done ? 'done' : ''}">${label}</span>`;
+  }).join('');
+  view.setBoard(run.board);
+  view.setCursor(cursor);
+  document.getElementById('tool-can').querySelector('span').textContent = progress.tools.can || 0;
+  document.getElementById('tool-shears').querySelector('span').textContent = progress.tools.shears || 0;
+  document.getElementById('tool-shuffle').querySelector('span').textContent = progress.tools.shuffle || 0;
+  document.getElementById('tool-can').disabled = !(progress.tools.can > 0) || run.phase !== 'play';
+  document.getElementById('tool-shears').disabled = !(progress.tools.shears > 0) || run.phase !== 'play';
+  document.getElementById('tool-shuffle').disabled = !(progress.tools.shuffle > 0) || run.phase !== 'play';
+  document.getElementById('tool-shears').classList.toggle('armed', !!run.shearsArmed);
 }
 
-// ---------------------------------------------------------------------------
-// Dispatch: engine step → save → animate events
-// ---------------------------------------------------------------------------
+function scorePop(index, text) {
+  const rect = canvas.getBoundingClientRect();
+  const c = view.cellCenter(index);
+  const el = document.createElement('div');
+  el.className = 'pop';
+  el.textContent = text;
+  el.style.left = rect.left + c.x + 'px';
+  el.style.top = rect.top + c.y + 'px';
+  document.getElementById('fx').appendChild(el);
+  setTimeout(() => el.remove(), 700);
+}
 
-/**
- * Apply an action to the engine. The state and HUD update synchronously
- * (score is visible at once); animations and screens follow in order.
- * @param {object} action engine action
- * @param {{x:number,y:number}} [pointer] client coords of the tap, for fx
- */
-function dispatch(action, pointer = null) {
-  if (!state) return null;
-  const result = step(state, action);
-  state = result.state;
-  saveRun();
-  updateHud(state);
-  const snapshot = state;
-  const n = ++dispatchedNo;
-  const gen = runGen;
+async function onTap(index) {
+  if (!run || run.phase !== 'play' || busy || index < 0) return;
   busy = true;
-  // A long fuse here: the chain may still be queued behind the previous one.
-  armWatchdog(n, WATCHDOG_MS * 3);
-  queue = queue
-    .then(() => handleEvents(n, result.events, pointer, snapshot, gen))
-    .catch((err) => console.error('[bloom] event handling failed', err));
-  return result;
-}
-
-/**
- * Watchdog: if step `n` has not painted within `ms` and no screen is open,
- * paint the live state and unlock input, so a lost animation callback can
- * never freeze the board. A screen (card) legitimately waits for the player,
- * so the check is simply re-armed while one is open.
- */
-function armWatchdog(n, ms = WATCHDOG_MS) {
-  clearTimeout(watchdog);
-  watchdog = setTimeout(() => {
-    if (!busy || paintedNo >= n) return;
-    if (screens.currentName()) { armWatchdog(n); return; }
-    console.warn('[bloom] watchdog: animation chain overdue, re-rendering from state');
-    if (state && state.grid) {
-      board.render(state.grid, { force: true });
-      updateHud(state);
-      refreshHint(state);
-    }
-    shownStep = dispatchedNo;
-    painted(dispatchedNo);
-  }, ms);
-}
-
-/** Overlay closing → the board is live again, after a short grace (see header). */
-function hideScreens() {
-  cancelPendingCard();
-  screens.hide();
-  ignoreTapsUntil = performance.now() + HIDE_GRACE_MS;
-  if (boardEl) {
-    boardEl.classList.add('settling');
-    setTimeout(() => { if (performance.now() >= ignoreTapsUntil) boardEl.classList.remove('settling'); }, HIDE_GRACE_MS + 10);
+  const before = run;
+  const result = step(run, { type: 'tap', index });
+  run = result.state;
+  const clear = result.events.find((e) => e.type === 'clear' || e.type === 'shear');
+  const invalid = result.events.find((e) => e.type === 'invalid');
+  if (invalid) {
+    audio.invalid();
+    view.shake(3);
+    busy = false;
+    paintPlay();
+    return;
   }
-}
-
-/** Every screen goes through here so a pending board-won card is never orphaned. */
-function showScreen(name, props) {
-  if (name !== 'boardWon') cancelPendingCard();
-  fx.clearPops(); // a fading score pop must not render over the card
-  return screens.show(name, props);
-}
-
-/** Resolve (as "not acknowledged") the board-won card a chain is waiting on. */
-function cancelPendingCard() {
-  const resolve = pendingCardResolve;
-  pendingCardResolve = null;
-  if (resolve) resolve(false);
-}
-
-/** The live run is being replaced: any in-flight chain must stop touching the board. */
-function cancelChain() {
-  runGen += 1;
-  cancelPendingCard();
-  pendingTaps = [];
-  remaps.clear();
-  afterPaint = null;
-}
-
-/** Board tap from board.js (pointerdown). */
-function onTap(index, pointer) {
-  if (!state) return;
-  // The second half of a double-tap on a card that just closed: not a move.
-  if (performance.now() < ignoreTapsUntil) return;
-  const p = pointer ? { x: pointer.x, y: pointer.y } : null;
-  if (busy) {
-    if (pendingTaps.length < MAX_PENDING_TAPS) {
-      pendingTaps.push({ index, pointer: p, asOf: shownStep });
+  if (clear) {
+    if (clear.group) {
+      view.glow(clear.group);
+      view.pop(clear.group);
+    } else view.pop([index]);
+    view.burst(index, clear.kind || 0);
+    if (clear.bloom) {
+      audio.bloom();
+      haptics.bloom();
+      view.shake(6);
     } else {
-      // Beyond the queue: say so (shake + tick) rather than drop it silently.
-      board.shake(index);
-      fx.invalid();
+      audio.clear(clear.k || 2);
+      haptics.tap();
     }
-    return;
+    if (clear.weeds || clear.stones || clear.frost) audio.chip();
+    scorePop(index, '+' + (clear.points || 0));
+    if (level.id === 1 && !progress.tutorialDone) {
+      setCoach('Fill every goal before the moves run out.');
+      view.setPulse(null);
+      progress.tutorialDone = true;
+    } else {
+      setCoach('');
+      progress.seenIntro[level.id] = true;
+    }
   }
-  dispatch({ type: 'tap', index }, p);
-}
-
-/**
- * The board now shows step `n`'s final grid: unlock input, run a deferred
- * menu action, or replay the oldest queued tap (remapped through every step
- * it straddles). The rest of the queue replays at the following paints.
- */
-function painted(n) {
-  paintedNo = Math.max(paintedNo, n);
-  if (paintedNo !== dispatchedNo) return;
+  paintPlay();
+  persist();
+  await wait(settings.reduceMotion ? 40 : 240);
+  const fall = result.events.find((e) => e.type === 'fall');
+  if (fall) view.fall(fall.moves);
+  view.setBoard(run.board);
+  await wait(settings.reduceMotion ? 20 : 180);
   busy = false;
-  clearTimeout(watchdog);
-  const act = afterPaint;
-  afterPaint = null;
-  if (act) {
-    pendingTaps = [];
-    remaps.clear();
-    // Moot if this step ended the board: the card / run-end screen follows anyway.
-    if (state && state.phase === 'play') act();
-    return;
-  }
-  if (!state || state.phase !== 'play' || screens.currentName()) {
-    pendingTaps = [];
-    remaps.clear();
-    return;
-  }
-  while (pendingTaps.length) {
-    const tap = pendingTaps.shift();
-    let index = tap.index;
-    let dropped = false;
-    for (let j = tap.asOf + 1; j <= paintedNo && !dropped; j++) {
-      const r = remaps.get(j);
-      if (!r) continue;
-      // A rearranged board cannot be mapped: the intent is gone with it.
-      if (r.shuffled || r.cleared.has(index)) dropped = true;
-      else if (r.moves.has(index)) index = r.moves.get(index);
-    }
-    if (dropped) continue;
-    dispatch({ type: 'tap', index }, tap.pointer);
-    return; // busy again; the remaining taps replay at the next paint
-  }
-  remaps.clear();
+  paintPlay();
+  handleEnd(result.events);
+  void before;
 }
 
-async function handleEvents(n, events, pointer, s, gen) {
-  const runWon = events.some((e) => e.type === 'runWon');
-  const hasDraft = events.some((e) => e.type === 'draft');
-  const clearEv = events.find((e) => e.type === 'clear');
-  const fallEv = events.find((e) => e.type === 'fall');
-  const reshuffleEv = events.find((e) => e.type === 'reshuffle');
-  if (clearEv || reshuffleEv) {
-    remaps.set(n, {
-      cleared: new Set(clearEv ? clearEv.indices : []),
-      moves: new Map((fallEv ? fallEv.moves : []).map((m) => [m.from, m.to])),
-      shuffled: !!reshuffleEv,
-    });
+function handleEnd(events) {
+  const won = events.find((e) => e.type === 'won');
+  const lost = events.find((e) => e.type === 'lost');
+  const endless = events.find((e) => e.type === 'endlessOver');
+  if (won) finishWin(won.stars);
+  else if (lost) finishLoss();
+  else if (endless) finishEndless(endless.score);
+}
+
+function finishWin(stars) {
+  audio.boardWon();
+  haptics.win();
+  const before = totalStars(progress);
+  if (level.mode !== 'daily' && level.id !== 'daily' && level.id !== 'endless') {
+    progress = recordWin(progress, level.id, stars);
+  } else if (level.id === 'daily') {
+    const prev = progress.daily && progress.daily.date === level.date ? progress.daily.stars : 0;
+    progress.daily = { date: level.date, stars: Math.max(prev, stars) };
   }
-  // The last event that paints the step's final grid.
-  let lastPaint = -1;
-  events.forEach((e, i) => { if (e.type === 'fall' || e.type === 'reshuffle' || e.type === 'boardStart') lastPaint = i; });
-  let paintedHere = false;
-  const flags = {
-    n,
-    runWon,
-    hasDraft,
-    reshuffleEv,
-    cancelled: false,
-    /** The DOM now shows this step's final grid. */
-    shown: () => { shownStep = Math.max(shownStep, n); },
-    paint: (i) => { if (i === lastPaint) { paintedHere = true; painted(n); } },
+  const gained = newlyUnlocked(before, totalStars(progress));
+  if (gained.some((u) => u.id === 'tool-shears')) progress.tools.shears = Math.max(progress.tools.shears, 1);
+  if (gained.some((u) => u.id === 'tool-shuffle')) progress.tools.shuffle = Math.max(progress.tools.shuffle, 1);
+  run = null;
+  persist();
+  const unlockLine = gained.length ? `<p>Unlocked: ${gained.map((u) => u.name).join(', ')}</p>` : '';
+  card(`<h2 data-testid="screen-win">Bed cleared</h2>
+    <div class="stars" data-testid="star-row">${starGlyph(stars)}</div>
+    <p>${stars} star${stars === 1 ? '' : 's'} · score ${document.getElementById('play-score').textContent}</p>
+    ${unlockLine}
+    <div class="row">
+      <button class="btn" id="ov-map">Path</button>
+      <button class="btn primary" data-testid="btn-next" id="ov-next">${typeof level.id === 'number' && level.id < 36 ? 'Next' : 'Done'}</button>
+    </div>`);
+  stars && setTimeout(() => audio.star(stars), 180);
+  document.getElementById('ov-map').onclick = () => { hideOverlay(); renderMap(); };
+  document.getElementById('ov-next').onclick = () => {
+    hideOverlay();
+    if (typeof level.id === 'number' && level.id < 36) openLevel(level.id + 1);
+    else renderMap();
   };
-  try {
-    for (let i = 0; i < events.length; i++) {
-      if (gen !== runGen || flags.cancelled) break; // the run was replaced / the card was taken down
-      armWatchdog(n);
-      await handleEvent(events[i], i, pointer, s, flags);
-    }
-  } finally {
-    // Sync the final look with this step's state (later steps paint their own).
-    if (gen === runGen && !flags.cancelled && s && s.grid && !isTerminal(s)) {
-      board.render(s.grid);
-      refreshHint(s);
-      flags.shown();
-    }
-    if (!paintedHere) painted(n);
+}
+
+function finishLoss() {
+  audio.runEnded();
+  if (level.id !== 'daily' && level.id !== 'endless') progress = spendLife(progress, Date.now());
+  run = null;
+  persist();
+  card(`<h2>The bed needs another try</h2>
+    <p>Your stars and unlocks stay. ${level.id === 'daily' || level.id === 'endless' ? '' : petalText()}</p>
+    <div class="row">
+      <button class="btn" id="ov-map">Path</button>
+      <button class="btn primary" id="ov-retry">Try again</button>
+    </div>`);
+  document.getElementById('ov-map').onclick = () => { hideOverlay(); level.id === 'daily' || level.id === 'endless' ? renderHome() : renderMap(); };
+  document.getElementById('ov-retry').onclick = () => {
+    hideOverlay();
+    if (level.id === 'daily') begin(dailyLevel(today()));
+    else if (level.id === 'endless') begin(endlessLevel(Date.now()));
+    else openLevel(level.id);
+  };
+}
+
+function finishEndless(score) {
+  progress.endlessBest = Math.max(progress.endlessBest || 0, score);
+  run = null;
+  persist();
+  audio.runWon();
+  card(`<h2>Beds at rest</h2>
+    <p>Score ${score}. Best ${progress.endlessBest}.</p>
+    <div class="row"><button class="btn primary" id="ov-ok">Home</button></div>`);
+  document.getElementById('ov-ok').onclick = () => { hideOverlay(); renderHome(); };
+}
+
+function useTool(kind) {
+  if (!run || run.phase !== 'play' || busy) return;
+  if (kind === 'shears') {
+    run = step(run, { type: 'armShears' }).state;
+    paintPlay();
+    return;
   }
+  if ((progress.tools[kind] || 0) <= 0) return;
+  progress.tools[kind] -= 1;
+  run = step(run, { type: kind === 'can' ? 'can' : 'shuffle' }).state;
+  audio.tapUi();
+  persist();
+  paintPlay();
 }
 
-async function handleEvent(ev, i, pointer, s, flags) {
-  switch (ev.type) {
-    case 'invalid': {
-      if (Number.isInteger(ev.index)) board.shake(ev.index);
-      fx.invalid();
-      break;
-    }
-
-    case 'clear': {
-      coachAfterFirstClear(s);
-      const at = pointer || board.tileCenter(ev.at);
-      if (s.mode === 'zen') {
-        // Zen keeps the visuals but swaps the chord for a slow ambient pad.
-        fx.scorePop(at.x, at.y, `+${ev.points}`, ev.bloom);
-        fx.burst(at.x, at.y, ev.kind, ev.bloom ? 26 : 8 + ev.k * 2);
-        fx.sound('zenChord', ev.k);
-        fx.haptic(ev.bloom ? 'bloom' : 'tap');
-      } else {
-        // The pop names the charms that applied; their slots bump.
-        fx.clear(ev, at.x, at.y);
-        if (Array.isArray(ev.breakdown) && ev.breakdown.length) hud.bumpSlots(ev.breakdown.map((b) => b.charmId));
-      }
-      await board.animateClear(ev.indices, ev.at);
-      break;
-    }
-
-    case 'fall': {
-      // If the board was reshuffled in this same step, show the dead grid
-      // falling into place first; the reshuffle event then swaps it out.
-      const dead = flags.reshuffleEv && Array.isArray(flags.reshuffleEv.from) ? flags.reshuffleEv.from : null;
-      board.render(dead ? { ...s.grid, cells: dead } : s.grid);
-      if (!dead) flags.shown();
-      // Input stays locked until the tiles rest, so a tap lands on the tile
-      // the player sees, not on one passing under the finger.
-      await board.animateFall(ev);
-      flags.paint(i);
-      break;
-    }
-
-    case 'wild': {
-      // Pollen / Bumblebee / Compost planted a Wild: paint it, then sparkle.
-      board.render(s.grid);
-      const c = board.tileCenter(ev.index);
-      fx.burst(c.x, c.y, WILD, 10);
-      break;
-    }
-
-    case 'shuffle': {
-      board.render(s.grid);
-      const c = board.tileCenter(ev.index);
-      fx.burst(c.x, c.y, ev.kind, 6);
-      break;
-    }
-
-    case 'reshuffle': {
-      // No matches were left: fade the dead board out, drop the rearranged one in.
-      const all = s.grid.cells.map((_, k) => k);
-      await board.animateClear(all, null);
-      board.render(s.grid);
-      flags.shown();
-      hud.toast(T.hud.reshuffled, 2400);
-      fx.sound('tapUi');
-      await animateBoardIn(s.grid);
-      flags.paint(i);
-      break;
-    }
-
-    case 'boardWon': {
-      endOnboarding(); // beat 3 is the card itself
-      hud.flashWon();
-      fx.boardWon();
-      // On the final board the Full Bloom card follows at once; skip the
-      // intermediate card so the player is not asked to tap through twice.
-      if (!flags.runWon) {
-        const acknowledged = await showBoardWon(ev, flags.hasDraft);
-        if (!acknowledged) flags.cancelled = true;
-      }
-      break;
-    }
-
-    case 'draft': {
-      showDraft(ev.options);
-      break;
-    }
-
-    case 'replace': {
-      showReplace(ev.incoming);
-      break;
-    }
-
-    case 'boardStart': {
-      hideScreens();
-      renderAll();
-      flags.shown();
-      // Stay busy until the drop-in has landed (no move spent on falling tiles).
-      await animateBoardIn();
-      flags.paint(i);
-      break;
-    }
-
-    case 'runWon': {
-      endOnboarding();
-      fx.runWon();
-      endRun(true, s);
-      break;
-    }
-
-    case 'runEnded': {
-      endOnboarding();
-      fx.runEnded();
-      endRun(false, s);
-      break;
-    }
-
-    default:
-      break;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Screens
-// ---------------------------------------------------------------------------
-
-/**
- * Board-won card (docs/FIRST_RUN_UX.md §3). Resolves true when the player
- * presses its button, false if the card is taken down by something else
- * (the chain then stops). The first one carries the extra explainer line.
- */
-function showBoardWon(ev, hasDraft) {
-  return new Promise((resolve) => {
-    showScreen('boardWon', {
-      boardIndex: ev.boardIndex,
-      seedsEarned: ev.seedsEarned,
-      leftoverMoves: ev.leftoverMoves,
-      fullBloom: ev.boardIndex >= BOARDS_PER_RUN - 1,
-      firstTime: !profile.boardWonExplained,
-      hasDraft: !!hasDraft,
-      onNext: () => {
-        if (!profile.boardWonExplained) {
-          profile.boardWonExplained = true;
-          saveProfile();
-        }
-        resolve(true);
-      },
-    });
-    pendingCardResolve = resolve;
-  }).finally(() => { pendingCardResolve = null; });
-}
-
-function showDraft(options) {
-  showScreen('draft', {
-    options,
-    onPick: (id) => dispatch({ type: 'pickCharm', id }),
-    onSkip: () => dispatch({ type: 'skipDraft' }),
+function openSettings() {
+  card(`<h2>Settings</h2>
+    <div class="setting"><span>Sound</span><button data-testid="toggle-sound" id="set-sound">${settings.sound ? 'On' : 'Off'}</button></div>
+    <div class="setting"><span>Vibration</span><button data-testid="toggle-vibration" id="set-vib">${settings.vibration ? 'On' : 'Off'}</button></div>
+    <div class="setting"><span>Reduce motion</span><button id="set-reduce">${settings.reduceMotion ? 'On' : 'Off'}</button></div>
+    <p>Art direction</p>
+    <div class="theme-pick">
+      ${Object.values(THEMES).map((t) => `<button type="button" data-theme-pick="${t.id}" class="${settings.theme === t.id ? 'on' : ''}">${t.name}</button>`).join('')}
+    </div>
+    <div class="row" style="margin-top:12px"><button class="btn primary" data-testid="btn-close" id="ov-ok">Close</button></div>`);
+  const bind = (id, key) => {
+    document.getElementById(id).onclick = () => {
+      settings[key] = !settings[key];
+      applySettings();
+      persist();
+      openSettings();
+    };
+  };
+  bind('set-sound', 'sound');
+  bind('set-vib', 'vibration');
+  bind('set-reduce', 'reduceMotion');
+  overlay.querySelectorAll('[data-theme-pick]').forEach((btn) => {
+    btn.onclick = () => {
+      settings.theme = btn.dataset.themePick;
+      applySettings();
+      persist();
+      openSettings();
+      if (screen === 'map') renderMap();
+    };
   });
+  document.getElementById('ov-ok').onclick = hideOverlay;
 }
 
-function showReplace(incoming) {
-  showScreen('replace', {
-    held: state ? state.charms : [],
-    incoming,
-    onReplace: (outId, inId) => dispatch({ type: 'replaceCharm', outId, inId }),
-    onSkip: () => dispatch({ type: 'skipDraft' }),
-  });
-}
-
-/** Home. While a run is live it offers Continue first, so Home never hides a run. */
-function showHome() {
-  board.pulse(null);
-  hud.toast(null);
-  const live = state && !isTerminal(state);
-  showScreen('home', {
-    lifetimeSeeds: profile.lifetimeSeeds,
-    dailyBest: profile.dailyBest,
-    today: clock.todayKey(),
-    resume: live ? {
-      mode: state.mode,
-      boardIndex: state.boardIndex,
-      moves: Number.isFinite(state.moves) ? state.moves : null,
-      seeds: state.seeds,
-    } : null,
-    onContinue: resumeRun,
-    onSeason: () => startRun('season'),
-    onDaily: () => startRun('daily'),
-    onZen: () => startRun('zen'),
-    onCharmBook: () => showCharmBook(showHome),
-    onSettings: () => showSettings(showHome),
-  });
-}
-
-function showSettings(onBack) {
-  showScreen('settings', {
-    settings,
-    lifetimeSeeds: profile.lifetimeSeeds,
-    unlockedPalettes: unlockedFor(profile.lifetimeSeeds).palettes,
-    hapticsSupported: haptics.supported !== false,
-    onBack,
-    onReset: resetEverything,
-  });
-}
-
-/** Charm Book; `scrollTo` (a charm id) brings that card into view, e.g. from a slot. */
-function showCharmBook(onBack, scrollTo = null) {
-  showScreen('charmBook', {
-    unlockedCharmIds: unlockedFor(profile.lifetimeSeeds).charms,
-    heldCharmIds: state && !isTerminal(state) ? state.charms : [],
-    scrollTo,
-    onBack,
-  });
-}
-
-/** Recap card on return: board N of 8, charms, moves, score / target. */
-function showRecap() {
-  showScreen('recap', {
-    boardIndex: state.boardIndex,
-    charms: state.charms,
-    moves: Number.isFinite(state.moves) ? state.moves : 0,
-    score: state.score,
-    target: Number.isFinite(state.target) ? state.target : 0,
-    mode: state.mode,
-    onContinue: resumeRun,
-    onFresh: () => {
-      abandonRun();
-      showHome();
-    },
-  });
-}
-
-/** Pause sheet (zen copy in zen, generic copy otherwise). Mid-animation it opens at the next paint. */
 function openPause() {
-  if (busy) {
-    afterPaint = openPause;
-    return;
-  }
-  if (!state || isTerminal(state)) {
-    showHome();
-    return;
-  }
-  showScreen('zenPause', {
-    mode: state.mode,
-    // Zen never ends, so its pause sheet is where time is made visible.
-    minutesToday: state.mode === 'zen' ? clock.minutesToday(profile) : null,
-    onResume: resumeRun,
-    // Back from settings / the book returns straight to the garden: one tap fewer.
-    onSettings: () => showSettings(resumeRun),
-    onCharmBook: () => showCharmBook(resumeRun),
-    onHome: showHome,
+  card(`<h2>Paused</h2>
+    <p>${level ? goalSummary(level) : ''}</p>
+    <div class="row">
+      <button class="btn" id="ov-quit">Leave</button>
+      <button class="btn" id="ov-settings">Settings</button>
+      <button class="btn primary" id="ov-resume">Resume</button>
+    </div>
+    <p class="fine" style="color:#5c6b62;margin-top:10px">Tap groups of matching flowers. Clear beside weeds and stones. Frost thaws from a clear on or beside the flower.</p>`);
+  document.getElementById('ov-resume').onclick = hideOverlay;
+  document.getElementById('ov-settings').onclick = openSettings;
+  document.getElementById('ov-quit').onclick = () => {
+    hideOverlay();
+    persist();
+    if (level && (level.id === 'daily' || level.id === 'endless')) renderHome();
+    else renderMap();
+  };
+}
+
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function bind() {
+  document.getElementById('btn-play').onclick = () => { audio.tapUi(); renderMap(); };
+  document.getElementById('btn-daily').onclick = () => {
+    if (!dailyUnlocked(progress)) return;
+    begin(dailyLevel(today()));
+  };
+  document.getElementById('btn-endless').onclick = () => {
+    if (!endlessUnlocked(progress)) return;
+    begin(endlessLevel('endless-' + today()));
+  };
+  document.getElementById('btn-home-settings').onclick = openSettings;
+  document.getElementById('btn-map-settings').onclick = openSettings;
+  document.getElementById('btn-map-home').onclick = renderHome;
+  document.getElementById('btn-pause').onclick = openPause;
+  document.getElementById('tool-can').onclick = () => useTool('can');
+  document.getElementById('tool-shears').onclick = () => useTool('shears');
+  document.getElementById('tool-shuffle').onclick = () => useTool('shuffle');
+
+  canvas.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    const i = view.hit(ev.clientX, ev.clientY);
+    cursor = i < 0 ? cursor : i;
+    onTap(i);
   });
-}
 
-/** Close overlays and continue the live run from wherever it was. */
-function resumeRun() {
-  if (!state || isTerminal(state)) {
-    showHome();
-    return;
-  }
-  hideScreens();
-  renderAll();
-  maybeOnboard();
-  if (state.phase === 'draft' && Array.isArray(state.draft)) showDraft(state.draft);
-  else if (state.phase === 'replace' && state.pendingCharm) showReplace(state.pendingCharm);
-  else if (state.phase === 'play' && !hasMove(state)) {
-    // A board saved by an older build with nothing left to tap: reshuffle it.
-    dispatch({ type: 'reshuffle' });
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Run lifecycle
-// ---------------------------------------------------------------------------
-
-/** Seed for a new run: daily = local date; others = unique string. */
-function seedFor(mode) {
-  if (mode === 'daily') return clock.todayKey();
-  return `${mode}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-/**
- * Leave a live run without finishing it. Its banked board seeds join the
- * profile ("seeds earned are kept"); it is not counted as a run and does not
- * touch Gentle soil. Unlock thresholds crossed here are announced on the
- * next run-end card (never mid-board).
- */
-function abandonRun() {
-  cancelChain();
-  if (state && !isTerminal(state) && state.mode !== 'zen' && (state.seeds | 0) > 0) {
-    const before = profile.lifetimeSeeds | 0;
-    profile.lifetimeSeeds = before + (state.seeds | 0);
-    profile.pendingUnlocks = [...(profile.pendingUnlocks || []), ...newlyUnlocked(before, profile.lifetimeSeeds)];
-    saveProfile();
-    applySettings();
-  }
-  state = null;
-  remove(KEYS.run);
-}
-
-/**
- * Start a run. A live run is banked first (abandonRun) so starting over
- * never loses seeds. Gentle soil applies to Season only, so a Daily garden
- * stays identical for everyone.
- */
-async function startRun(mode = 'season') {
-  abandonRun(); // also cancels any chain still animating the old run
-  const gentle = mode === 'season' && profile.consecutiveLosses >= 2;
-  state = newRun({
-    seed: seedFor(mode),
-    mode,
-    unlockedCharmIds: unlockedFor(profile.lifetimeSeeds).charms,
-    gentle,
-  });
-  saveRun();
-  hideScreens();
-  renderAll();
-  maybeOnboard();
-  await animateBoardIn();
-}
-
-/** Seeds still needed for the next unlock tier, or null when everything is unlocked. */
-function seedsToNextUnlock(lifetime) {
-  const next = UNLOCKS.map((u) => u.seeds).filter((s) => s > lifetime).sort((a, b) => a - b)[0];
-  return next == null ? null : next - lifetime;
-}
-
-/**
- * The run is over (Full Bloom or season ended): bank seeds into the
- * profile, update records and Gentle soil, clear the save, announce unlocks.
- */
-function endRun(won, s) {
-  const before = profile.lifetimeSeeds | 0;
-  const seeds = s.seeds | 0;
-  profile.lifetimeSeeds = before + seeds;
-  profile.runs = (profile.runs | 0) + 1;
-  if (won) profile.fullBlooms = (profile.fullBlooms | 0) + 1;
-
-  if (s.mode === 'season') {
-    profile.consecutiveLosses = won ? 0 : (profile.consecutiveLosses | 0) + 1;
-    profile.bestSeason = Math.max(profile.bestSeason | 0, seeds);
-  } else if (s.mode === 'daily') {
-    const date = typeof s.seed === 'string' ? s.seed : clock.todayKey();
-    const prev = profile.dailyBest;
-    if (!prev || prev.date !== date || seeds > (prev.seeds | 0)) profile.dailyBest = { date, seeds };
-  }
-
-  const unlocks = [...(profile.pendingUnlocks || []), ...newlyUnlocked(before, profile.lifetimeSeeds)];
-  profile.pendingUnlocks = [];
-  saveProfile();
-  remove(KEYS.run);
-  applySettings(); // a palette unlock never changes the look, but keeps the guard honest
-
-  showScreen('runEnd', {
-    won,
-    mode: s.mode,
-    seeds,
-    bestGroup: s.bestGroup,
-    boardsCleared: won ? BOARDS_PER_RUN : s.boardIndex,
-    // Why it ended, in one factual line: the board, its target, the score reached.
-    boardIndex: s.boardIndex,
-    target: Number.isFinite(s.target) ? s.target : null,
-    score: s.score,
-    unlocks,
-    nextUnlockIn: unlocks.length ? null : seedsToNextUnlock(profile.lifetimeSeeds),
-    minutesToday: clock.minutesToday(profile),
-    gentleNext: s.mode === 'season' && !won && profile.consecutiveLosses >= 2,
-    onReplant: () => startRun(s.mode),
-    onHome: showHome,
-  });
-}
-
-/** Settings → Reset everything (after the confirm sheet). */
-function resetEverything() {
-  cancelChain();
-  remove(KEYS.run);
-  remove(KEYS.profile);
-  remove(KEYS.settings);
-  state = null;
-  profile = defaultProfile();
-  for (const k of Object.keys(settings)) delete settings[k];
-  Object.assign(settings, defaultSettings());
-  applySettings();
-  showHome();
-}
-
-// ---------------------------------------------------------------------------
-// Service worker (offline shell). Guarded: https or localhost only.
-// ---------------------------------------------------------------------------
-
-/**
- * The worker lives at public/sw.js. A host that cannot send
- * `Service-Worker-Allowed` (GitHub Pages) gets a copy at the site root from
- * the deploy workflow; the dev server aliases /sw.js to the same file. Probe
- * for the root copy first so no registration is ever attempted that the
- * browser would reject (and log as a console error).
- */
-async function registerServiceWorker() {
-  if (!('serviceWorker' in navigator)) return;
-  const secure = location.protocol === 'https:' ||
-    ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-  if (!secure) return;
-  const scope = new URL('./', document.baseURI).pathname;
-  const rootCopy = new URL('sw.js', document.baseURI).href;
-  const nested = new URL('public/sw.js', document.baseURI).href;
-  try {
-    const probe = await fetch(rootCopy, { method: 'HEAD', cache: 'no-store' });
-    const type = (probe.headers.get('content-type') || '').toLowerCase();
-    const isScript = type.includes('javascript') || type.includes('ecmascript');
-    const url = probe.ok && isScript ? rootCopy : nested;
-    await navigator.serviceWorker.register(url, { scope });
-  } catch {
-    /* offline support is a bonus, never a blocker */
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Boot
-// ---------------------------------------------------------------------------
-
-applySettings();
-clock.start();
-
-menuBtn.addEventListener('click', () => {
-  fx.tapUi();
-  openPause();
-});
-
-// Charm slots open the Charm Book scrolled to that charm, so a charm's rule
-// is always one tap away during a run (DESIGN.md: do not rely on memory).
-// Mid-animation the request waits for the next paint instead of being dropped.
-if (charmSlots) {
-  charmSlots.addEventListener('click', (e) => {
-    const slot = e.target.closest('.charm-slot');
-    if (!slot || !state || isTerminal(state)) return;
-    const id = slot.dataset.charm || null;
-    const open = () => showCharmBook(resumeRun, id);
-    fx.tapUi();
-    if (busy) {
-      afterPaint = open;
+  window.addEventListener('keydown', (ev) => {
+    if (screen !== 'play' || !overlay.hidden) {
+      if (ev.key === 'Escape') hideOverlay();
       return;
     }
-    open();
+    const col = cursor % 6;
+    const row = Math.floor(cursor / 6);
+    if (ev.key === 'ArrowLeft') cursor = row * 6 + Math.max(0, col - 1);
+    else if (ev.key === 'ArrowRight') cursor = row * 6 + Math.min(5, col + 1);
+    else if (ev.key === 'ArrowUp') cursor = Math.max(0, row - 1) * 6 + col;
+    else if (ev.key === 'ArrowDown') cursor = Math.min(6, row + 1) * 6 + col;
+    else if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onTap(cursor); return; }
+    else if (ev.key === 'Escape' || ev.key === 'p') { openPause(); return; }
+    else return;
+    ev.preventDefault();
+    view.setCursor(cursor);
   });
 }
 
-// Flush time and state when the tab is hidden or the page is being torn down.
-const flush = () => {
-  saveProfile();
-  saveRun();
-};
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') flush();
-});
-window.addEventListener('pagehide', flush);
-
-try {
-  if (state && !isTerminal(state)) {
-    renderAll();
-    showRecap();
+function boot() {
+  applySettings();
+  bind();
+  progress = refillLives(progress, Date.now());
+  if (run && run.state && run.state.phase === 'play' && run.level) {
+    level = run.level;
+    run = run.state;
+    show('play');
+    paintPlay();
   } else {
-    state = null;
-    remove(KEYS.run);
-    showHome();
+    run = null;
+    renderHome();
   }
-} catch (err) {
-  // A save this build cannot render must never block the game on every launch.
-  console.warn('[bloom] discarding unreadable run save', err);
-  state = null;
-  remove(KEYS.run);
-  showHome();
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch(() => {
+      navigator.serviceWorker.register('public/sw.js').catch(() => {});
+    });
+  }
+  if (TEST) {
+    window.__bloom = {
+      get state() { return run; },
+      get progress() { return progress; },
+      get screen() { return screen; },
+      startLevel1() { begin(levelById(1)); },
+      tap(i) { return onTap(i); },
+      hint() { return run ? hintIndex(run) : null; },
+    };
+  }
 }
 
-if (document.readyState === 'complete') registerServiceWorker();
-else window.addEventListener('load', registerServiceWorker, { once: true });
-
-// e2e hook (docs/ARCHITECTURE.md): live state + step, only with ?test.
-if (TEST_MODE) {
-  window.__bloom = {
-    get state() { return state; },
-    get profile() { return profile; },
-    get settings() { return settings; },
-    get busy() { return busy; },
-    step: (action) => dispatch(action),
-    start: (mode) => startRun(mode),
-    /** Resolves once every queued animation chain has finished. */
-    idle: () => queue,
-  };
-}
+boot();

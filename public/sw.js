@@ -24,7 +24,7 @@
  *   a repository sub-path such as https://user.github.io/Mobile-Phone-Game/.
  */
 
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v5';
 const CACHE_NAME = `bloomrun-shell-${CACHE_VERSION}`;
 
 /** App-shell files, relative to the registration scope (the app root). */
@@ -32,22 +32,16 @@ const SHELL_FILES = [
   'index.html',
   'src/main.js',
   'src/engine/rng.js',
-  'src/engine/grid.js',
-  'src/engine/charms.js',
-  'src/engine/run.js',
-  'src/engine/unlocks.js',
-  'src/ui/board.js',
-  'src/ui/screens.js',
-  'src/ui/fx.js',
-  'src/ui/i18n.js',
+  'src/engine/board.js',
+  'src/engine/levels.js',
+  'src/engine/game.js',
+  'src/engine/progress.js',
+  'src/ui/boardView.js',
+  'src/ui/themes.js',
   'src/platform/storage.js',
   'src/platform/audio.js',
   'src/platform/haptics.js',
-  'src/platform/time.js',
-  'styles/base.css',
-  'styles/board.css',
-  'styles/screens.css',
-  'styles/palettes.css',
+  'styles/game.css',
   'public/manifest.webmanifest',
   'public/icon.svg',
   'public/icons/icon-192.png',
