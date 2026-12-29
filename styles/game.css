@@ -286,7 +286,10 @@ html[data-theme="jewel"] .pin.locked .disc { background: #3a3154; color: #b7adc8
   padding: 6px 10px;
   font-size: 13px;
 }
+.goal { font-weight: 700; }
+.goal-line { font-size: 18px; font-weight: 800; }
 .goal.done { background: #e5f6ea; color: #1f6a3a; }
+.card .btn.primary { min-height: 52px; font-size: 18px; }
 html[data-theme="jewel"] .goal.done { background: #1f4a3a; color: #d9ffe8; }
 .coach {
   margin: 0 0 8px;
